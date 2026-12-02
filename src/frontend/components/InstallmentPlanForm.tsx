@@ -291,7 +291,11 @@ export default function InstallmentPlanForm({
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      triggerRef.current?.focus();
+      const opener = triggerRef.current;
+      if (opener && opener.isConnected) { opener.focus(); return; }
+      // opener หายไปแล้ว → ปุ่ม "เพิ่มรายจ่าย" หลักของหน้าที่มองเห็นอยู่ (ตามแนวทาง restoreExpenseOpener, §5.5, S-13)
+      Array.from(document.querySelectorAll<HTMLElement>('[data-add-expense-fallback]'))
+        .find(element => element.getClientRects().length > 0)?.focus();
     };
   }, [open]);
 
