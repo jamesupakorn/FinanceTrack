@@ -34,6 +34,7 @@ import {
   CARD_TYPE_LABELS,
   DEFAULT_CARD_TYPE,
   isCardType,
+  isLoanCardType,
   type CardType
 } from '../creditCardUtils';
 import { getUserCreditData, updateUserCreditData } from './creditCardStore';
@@ -52,6 +53,7 @@ export { INSTALLMENT_KEY_RE, INSTALLMENT_KEY_PREFIX, REVOLVING_KEY_PREFIX };
 
 interface SyncCard {
   id?: string;
+  cardType?: unknown;
   name?: string;
   bankName?: string;
   bankAccountId?: string;
@@ -78,6 +80,7 @@ interface SyncPlan {
   months?: number;
   status?: string;
   schedule?: SyncScheduleRow[];
+  loanPaymentEvents?: unknown[];
   updatedAt?: string;
   [key: string]: unknown;
 }
@@ -697,18 +700,21 @@ function generateCycleId(): string {
 
 /** อัปเดตตารางผ่อนตาม paid ที่ส่งกลับมา — คืน { plans, applied } */
 function applyInstallmentUpdates(
-  data: { plans: unknown[] },
+  data: { cards?: unknown[]; plans: unknown[] },
   updates: InstallmentUpdate[]
 ): { plans: PlanLike[]; applied: number } {
   if (!updates.length) return { plans: data.plans as PlanLike[], applied: 0 };
 
   // Cast immediately after arriving from an `unknown[]`-typed store boundary (§Design A.4).
   const planList = data.plans as SyncPlan[];
+  const cardList = (data.cards ?? []) as SyncCard[];
 
   let applied = 0;
   const plans = planList.map(plan => {
     const planUpdates = updates.filter(update => update.planId === plan?.id);
     if (!planUpdates.length) return plan;
+    const card = cardList.find(item => item?.id === plan?.cardId);
+    const loan = isLoanCardType(card?.cardType);
     // แผนที่ยกเลิกแล้วเป็นสถานะสุดท้าย ห้ามแก้สถานะการชำระอีก (BR-CC-009)
     if (plan.status === PLAN_STATUS.CANCELLED) return plan;
 
@@ -717,6 +723,14 @@ function applyInstallmentUpdates(
     planUpdates.forEach(({ installmentNo, paid }) => {
       const index = schedule.findIndex(row => row?.no === installmentNo);
       if (index === -1) return;
+      // สินเชื่อห้ามเปลี่ยน paid ผ่านเส้นทางเดิมนี้ทั้ง 2 ทิศทางอีกต่อไป (fix1 §1) — ใช้
+      // /api/credit-cards/loan-adjustments เท่านั้น จึงไม่มีการสร้าง loanPaymentEvents จากที่นี่เลย
+      if (loan) {
+        console.warn(
+          `Credit card sync: skipped loan installment paid-toggle on POST sync path (planId=${plan.id}, installmentNo=${installmentNo}) — use /api/credit-cards/loan-adjustments`
+        );
+        return;
+      }
       if (schedule[index].paid === paid) return;
       schedule[index] = {
         ...schedule[index],
@@ -823,7 +837,7 @@ export async function applyCreditCardPaidFromExpensePayload(
 }
 
 interface CreditCardPaidKeyResult {
-  status: 'ok' | 'not_found' | 'cancelled' | 'limit_reached' | 'needs_choice' | 'cycle_mismatch';
+  status: 'ok' | 'not_found' | 'cancelled' | 'limit_reached' | 'needs_choice' | 'cycle_mismatch' | 'loan_payment_immutable';
   paid: boolean;
 }
 
@@ -832,6 +846,8 @@ interface CreditCardPaidKeyResult {
  * (ADR-028) เพื่อให้รู้ผลลัพธ์ที่แม่นยำกว่า applyCreditCardPaidFromExpensePayload (ซึ่งคืนแค่จำนวนรวม):
  *   - 'not_found'     ไม่พบแผนผ่อน/แถว หรือบัตรไม่ใช่ของ userId นี้
  *   - 'cancelled'      แผนผ่อนถูกยกเลิกแล้ว ห้ามแก้สถานะการชำระอีก (BR-CC-009)
+ *   - 'loan_payment_immutable' cci_ ของแผนสินเชื่อเท่านั้น: เส้นทางเดิมนี้ห้ามเปลี่ยน paid ทั้ง 2 ทิศทางอีกต่อไป
+ *                      (fix1 §1) — ใช้ POST /api/credit-cards/loan-adjustments เพื่อบันทึก/แก้ไขการชำระแทน
  *   - 'limit_reached'  ยอดหมุนเวียนยังไม่มี cycle ของเดือนนี้ และสร้างใหม่ไม่ได้ (ครบ MAX_REVOLVING_CYCLES_PER_CARD)
  *                      — ไม่มีอะไรถูกเขียนเลย งวดผ่อนก็ไม่ถูกจ่าย (AC-S11)
  *   - 'needs_choice'   ccr_ paid=true, ยอดหมุนเวียน totalDue > 0, ยังไม่มี action และไม่ได้ส่ง paymentAction
@@ -872,23 +888,35 @@ export async function applyCreditCardPaidForKey(
         result = { status: 'cancelled', paid: false };
         return data;
       }
+      const card = (data.cards as SyncCard[]).find(item => item?.id === plan.cardId);
       const schedule: SyncScheduleRow[] = Array.isArray(plan.schedule) ? [...plan.schedule] : [];
       const rowIndex = schedule.findIndex(row => row?.no === installment.installmentNo && row?.dueMonth === month);
       if (rowIndex === -1) {
         result = { status: 'not_found', paid };
         return data;
       }
+      // สินเชื่อเก็บประวัติการชำระผ่าน /api/credit-cards/loan-adjustments เท่านั้น — เส้นทาง cci_ เดิมนี้
+      // ห้ามเปลี่ยน paid ทั้ง 2 ทิศทางอีกต่อไป (fix1 §1) ไม่ใช่แค่กันการยกเลิก ไม่มีการสร้าง loanPaymentEvents จากที่นี่เลย
+      if (isLoanCardType(card?.cardType)) {
+        result = { status: 'loan_payment_immutable', paid: schedule[rowIndex].paid === true };
+        return data;
+      }
       if (schedule[rowIndex].paid === paid) {
         result = { status: 'ok', paid };
         return data;
       }
+      const now = new Date().toISOString();
       schedule[rowIndex] = {
         ...schedule[rowIndex],
         paid,
-        paidAt: paid ? new Date().toISOString() : null,
+        paidAt: paid ? now : null,
         paidSource: paid ? 'expense_table' : null
       };
-      const nextPlan = { ...plan, schedule, updatedAt: new Date().toISOString() };
+      const nextPlan = {
+        ...plan,
+        schedule,
+        updatedAt: now
+      };
       const finalPlan = { ...nextPlan, status: resolvePlanStatus(nextPlan) };
       const plans = [...planList];
       plans[planIndex] = finalPlan;

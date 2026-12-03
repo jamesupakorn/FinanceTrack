@@ -14,12 +14,16 @@ import crypto from 'crypto';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { assertUserId } from '../../../src/shared/utils/backend/userRequest';
 import { validateApiRequest } from '../../../src/shared/utils/backend/apiRequestValidation';
-import { getUserCreditData, updateUserCreditData, type CreditData, type CreditCard } from '../../../src/shared/utils/backend/creditCardStore';
+import { getUserCreditData, updateUserCreditData, type CreditData, type CreditCard, type CreditPlan } from '../../../src/shared/utils/backend/creditCardStore';
 import {
+  buildSchedule,
   validateCardInput,
+  validatePlanInput,
   summariseCard,
+  summarisePlan,
   summariseTotals,
   MAX_CARDS_PER_USER,
+  MAX_ACTIVE_PLANS_PER_USER,
   PLAN_STATUS,
   getCurrentMonthKey,
   DEFAULT_CARD_TYPE,
@@ -27,6 +31,7 @@ import {
   isLoanCardType
 } from '../../../src/shared/utils/creditCardUtils';
 import { buildCardMonthDueMap } from '../../../src/shared/utils/backend/creditCardSync';
+import { createLoanPlan } from '../../../src/shared/utils/backend/loanPlanFactory';
 import { withAudit } from '../../../lib/auditedMutation';
 
 function generateCardId() {
@@ -70,8 +75,41 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
     return res.status(400).json({ error: 'ข้อมูลบัตรไม่ถูกต้อง', errors });
   }
 
+  const rawLoanPlan = input.loanPlan;
+  const creatingLoanPlan = !cardId && rawLoanPlan !== undefined;
+  if (rawLoanPlan !== undefined && (cardId || !isLoanCardType(value.cardType) || !rawLoanPlan || typeof rawLoanPlan !== 'object')) {
+    return res.status(400).json({ error: 'loanPlan is only valid when creating a loan' });
+  }
+  const newCardId = cardId ?? generateCardId();
+  let newLoanPlan: CreditPlan | null = null;
+  if (creatingLoanPlan) {
+    const paidInstallmentNos = input.paidInstallmentNos;
+    if (paidInstallmentNos !== undefined
+      && (!Array.isArray(paidInstallmentNos)
+        || paidInstallmentNos.some(no => !Number.isInteger(no))
+        || new Set(paidInstallmentNos).size !== paidInstallmentNos.length)) {
+      return res.status(400).json({ error: 'paidInstallmentNos must contain unique installment numbers' });
+    }
+    const planInput = { ...rawLoanPlan, cardId: newCardId };
+    const result = validatePlanInput(planInput, { requirePurchaseDate: true, cardType: value.cardType });
+    if (!result.valid) {
+      return res.status(400).json({ error: 'ข้อมูลแผนผ่อนไม่ถูกต้อง', errors: result.errors });
+    }
+    const selectedNos = (paidInstallmentNos ?? []) as number[];
+    const schedule = buildSchedule({ ...result.value, calcMethod: result.value.calcMethod ?? undefined }).schedule;
+    const currentMonth = getCurrentMonthKey();
+    const allowedNos = new Set(schedule
+      .filter(row => row.dueMonth <= currentMonth)
+      .map(row => row.no));
+    if (selectedNos.some(no => !allowedNos.has(no))) {
+      return res.status(400).json({ error: 'paidInstallmentNos contains an installment that is not due' });
+    }
+    newLoanPlan = createLoanPlan(result.value, selectedNos);
+  }
+
   const now = new Date().toISOString();
   let savedCard: CreditCard | null = null;
+  let savedPlan: CreditPlan | null = null;
   let failure: { status: number; body: Record<string, unknown> } | null = null;
 
   const data = await updateUserCreditData(userId, (data) => {
@@ -104,8 +142,17 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
       return data;
     }
 
-    savedCard = { id: generateCardId(), ...value, createdAt: now, updatedAt: now };
-    return { ...data, cards: [...data.cards, savedCard] };
+    if (newLoanPlan && data.plans.filter(plan => plan?.status !== PLAN_STATUS.COMPLETED).length >= MAX_ACTIVE_PLANS_PER_USER) {
+      failure = { status: 409, body: { error: `เพิ่มแผนผ่อนที่ยังไม่จบได้สูงสุด ${MAX_ACTIVE_PLANS_PER_USER} แผน` } };
+      return data;
+    }
+    savedCard = { id: newCardId, ...value, createdAt: now, updatedAt: now };
+    savedPlan = newLoanPlan;
+    return {
+      ...data,
+      cards: [...data.cards, savedCard],
+      ...(newLoanPlan ? { plans: [...data.plans, newLoanPlan] } : {})
+    };
   });
 
   const failureResponse = failure as { status: number; body: Record<string, unknown> } | null;
@@ -117,7 +164,8 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
   const dueMap = buildCardMonthDueMap({ ...data, cards: [saved] }, getCurrentMonthKey());
   return res.status(200).json({
     success: true,
-    card: { ...summariseCard(saved, data.plans, data.cycles, { spendItems: data.spendItems }), ...(saved.id ? dueMap[saved.id] : undefined) }
+    card: { ...summariseCard(saved, data.plans, data.cycles, { spendItems: data.spendItems }), ...(saved.id ? dueMap[saved.id] : undefined) },
+    ...(savedPlan ? { plan: summarisePlan(savedPlan) } : {})
   });
 }
 
