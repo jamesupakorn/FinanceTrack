@@ -26,8 +26,10 @@ import {
   buildInstallmentRowKey,
   MAX_ACTIVE_PLANS_PER_USER,
   PLAN_STATUS,
-  isLoanCardType
+  isLoanCardType,
+  getCurrentMonthKey
 } from '../../../src/shared/utils/creditCardUtils';
+import { createLoanPlan } from '../../../src/shared/utils/backend/loanPlanFactory';
 import { withAudit } from '../../../lib/auditedMutation';
 
 const FINANCIAL_PATCH_FIELDS = [
@@ -109,8 +111,10 @@ function buildMonthInstallmentItems(data: CreditData, month: string) {
         cardId: card.id,
         cardName: card.name,
         cardColor: card.color,
+        cardType: card.cardType,
         itemName: plan.itemName,
         no: row.no,
+        dueMonth: row.dueMonth,
         months: plan.months,
         payment: row.payment,
         paid: row.paid === true
@@ -200,7 +204,27 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
       return data;
     }
 
-    savedPlan = composePlan(null, value);
+    if (isLoanCardType(card.cardType)) {
+      const requestedNos = req.body?.paidInstallmentNos;
+      if (requestedNos !== undefined
+        && (!Array.isArray(requestedNos)
+          || requestedNos.some((no: unknown) => !Number.isInteger(no))
+          || new Set(requestedNos).size !== requestedNos.length)) {
+        failure = { status: 400, body: { error: 'paidInstallmentNos must contain unique installment numbers' } };
+        return data;
+      }
+      const paidNos = (requestedNos ?? []) as number[];
+      const computed = buildSchedule({ ...value, calcMethod: value.calcMethod ?? undefined });
+      const currentMonth = getCurrentMonthKey();
+      const allowedNos = new Set(computed.schedule.filter(row => row.dueMonth <= currentMonth).map(row => row.no));
+      if (paidNos.some(no => !allowedNos.has(no))) {
+        failure = { status: 400, body: { error: 'paidInstallmentNos contains an installment that is not due' } };
+        return data;
+      }
+      savedPlan = createLoanPlan(value, paidNos);
+    } else {
+      savedPlan = composePlan(null, value);
+    }
     return { ...data, plans: [...data.plans, savedPlan] };
   });
 
@@ -314,6 +338,7 @@ async function handlePatch(req: NextApiRequest, res: NextApiResponse, userId: st
       failure = { status: 409, body: { error: 'plan is cancelled' } };
       return data;
     }
+    const card = data.cards.find(item => item?.id === existing.cardId);
 
     const schedule = Array.isArray(existing.schedule) ? [...existing.schedule] : [];
     const rowIndex = schedule.findIndex(row => row?.no === installmentNo);
@@ -321,14 +346,30 @@ async function handlePatch(req: NextApiRequest, res: NextApiResponse, userId: st
       failure = { status: 404, body: { error: 'installment not found' } };
       return data;
     }
+    const loan = isLoanCardType(card?.cardType);
+    // สินเชื่อเก็บประวัติการชำระผ่าน /api/credit-cards/loan-adjustments เท่านั้น — PATCH เดิมนี้ห้ามเปลี่ยน
+    // paid ทั้ง 2 ทิศทางอีกต่อไป (fix1 §1) ไม่ใช่แค่กันการยกเลิก ไม่มีการสร้าง loanPaymentEvents จากที่นี่เลย
+    if (loan) {
+      failure = { status: 409, body: { error: 'loan_payment_immutable' } };
+      return data;
+    }
+    if (schedule[rowIndex].paid === paid) {
+      savedPlan = existing;
+      return data;
+    }
+    const now = new Date().toISOString();
 
     schedule[rowIndex] = {
       ...schedule[rowIndex],
       paid,
-      paidAt: paid ? new Date().toISOString() : null,
+      paidAt: paid ? now : null,
       paidSource: paid ? 'credit_card' : null
     };
-    const nextPlan = { ...existing, schedule, updatedAt: new Date().toISOString() };
+    const nextPlan = {
+      ...existing,
+      schedule,
+      updatedAt: now
+    };
     savedPlan = { ...nextPlan, status: resolvePlanStatus(nextPlan) };
 
     const plans = [...data.plans];

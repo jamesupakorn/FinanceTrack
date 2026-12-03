@@ -1,7 +1,7 @@
 // Loan slices S3/S4 — CreditCardDetail loan variant: header metrics (AC-LN-31), hidden credit-only blocks,
 // rate-revision UI absent only for a loan with no plan (AC-LN-S3-02, re-scoped in S4 D6), the S4 rate section
 // and ปรับอัตราดอกเบี้ย trigger, PlanRow edit disable after a revision (N-3), loan plan-menu copy, long-plan reveal.
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import CreditCardDetail from '../../src/frontend/components/CreditCardDetail';
 import { creditCardAPI } from '../../src/shared/utils/frontend/apiUtils';
@@ -92,6 +92,28 @@ describe.each([['mobile', true], ['desktop', false]])('loan detail (%s)', (_name
     await user.click(button);
     expect(onReviseRate).toHaveBeenCalledTimes(1);
     expect(onReviseRate).toHaveBeenCalledWith(expect.objectContaining({ id: 'ip_loan_1' }));
+  });
+
+  test('loan detail keeps payment and correction actions but has no future-installment editor', async () => {
+    const user = userEvent.setup();
+    const onLoanAction = jest.fn();
+    render(<CreditCardDetail card={loanCard} plans={[loanPlan]} onLoanAction={onLoanAction} />);
+    const planToggle = screen.getByRole('button', { name: /สัญญา 123 งวดละ/ });
+    if (mobile) await user.click(planToggle);
+    await waitFor(() => expect(planToggle).toHaveAttribute('aria-expanded', 'true'));
+
+    await user.click(screen.getAllByRole('button', { name: 'แก้ยอดชำระ' })[0]);
+    expect(onLoanAction).toHaveBeenLastCalledWith('ip_loan_1', expect.objectContaining({ no: 1 }), 'correction');
+
+    await user.click(screen.getAllByRole('button', { name: 'ชำระงวด' })[0]);
+    expect(onLoanAction).toHaveBeenLastCalledWith('ip_loan_1', expect.objectContaining({ no: 3 }), 'payment');
+
+    expect(screen.queryByRole('button', { name: /แก้ค่างวด/ })).toBeNull();
+    expect(onLoanAction).not.toHaveBeenCalledWith(
+      'ip_loan_1',
+      expect.anything(),
+      'future_edit'
+    );
   });
 });
 
@@ -215,6 +237,47 @@ test('long loan plan: collapsed preview -> "แสดงเพิ่ม 12 ง�
 
   await user.click(screen.getByRole('button', { name: `แสดงทั้งหมด (${months} งวด)` }));
   expect(document.querySelectorAll('tbody tr').length).toBe(months);
+});
+
+// fix1 §(b): a prepayment/correction (loanPaymentMath.ts) shortens `schedule` without ever touching the
+// plan's original `months` field (recordLoanPayment/correctLoanPayment don't return a `months`, so the stored
+// plan keeps whatever it was created with). Every "X/N งวด" denominator must therefore read the plan's actual
+// current schedule.length, not the stale `months` — this is a regression test for that invariant, not a
+// behavior change (CreditCardDetail.tsx already reads schedule.length for loans; see totalInstallmentsOf /
+// totalInstallments, both gated on isLoan so FR-8/non-loan plans keep using `months` unchanged).
+test('fix1 §(b): a shortened (prepaid) loan schedule drives every denominator, not the stale months field', () => {
+  setViewport(false);
+  const shortenedSchedule = Array.from({ length: 15 }, (_, index) => ({
+    no: index + 1,
+    dueMonth: `${2026 + Math.floor((index + 10) / 12)}-${String(((index + 10) % 12) + 1).padStart(2, '0')}`,
+    payment: 7164.31, principal: 5000, interest: 2164.31, paid: index < 2
+  }));
+  const shortenedPlan = {
+    ...loanPlan,
+    months: 24, // stale — the original term before the prepayment shortened the tail
+    schedule: shortenedSchedule,
+    installmentsPaid: 2,
+    installmentsRemaining: 13,
+    nextUnpaid: shortenedSchedule[2]
+  };
+  // setViewport(false) = desktop: PlanRow starts already open (`!isMobileView`), so the detail
+  // section (incl. the "แสดงทั้งหมด (N งวด)" button) is visible without any click.
+  render(<CreditCardDetail card={loanCard} plans={[shortenedPlan]} />);
+
+  // Header metric (card-level loanPlan summary): 13 / 15, never 13 / 24.
+  const header = screen.getByTestId('loan-detail-header');
+  const metric = (label: string) => within(header).getByText(label).nextElementSibling;
+  expect(metric('งวดคงเหลือ')).toHaveTextContent('13 / 15 งวด');
+  expect(metric('งวดคงเหลือ')).not.toHaveTextContent('24');
+
+  // PlanRow inline progress and "next installment" denominators.
+  expect(screen.getByText(/ชำระแล้ว 2\/15 งวด/)).toBeInTheDocument();
+  expect(screen.getByText(/งวดถัดไป 3\/15 ·/)).toBeInTheDocument();
+
+  // Row detail: "ยอดเงินกู้ ... · 15 งวด" and the collapsed-preview "แสดงทั้งหมด (15 งวด)".
+  expect(screen.getByText(/ยอดเงินกู้ .* · 15 งวด/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'แสดงทั้งหมด (15 งวด)' })).toBeInTheDocument();
+  expect(screen.queryByText(/24 งวด/)).toBeNull();
 });
 
 test('credit-card detail keeps its existing chrome (no loan header)', () => {

@@ -28,6 +28,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import CreditCardForm from '../../src/frontend/components/CreditCardForm';
+import LoanForm from '../../src/frontend/components/LoanForm';
 import AddCardExpenseSheet from '../../src/frontend/components/AddCardExpenseSheet';
 import InstallmentPlanForm from '../../src/frontend/components/InstallmentPlanForm';
 import BackdatedInstallmentsDialog, { BackdatedPaidFailureDialog } from '../../src/frontend/components/BackdatedInstallmentsDialog';
@@ -62,6 +63,8 @@ jest.mock('../../src/shared/utils/frontend/apiUtils', () => ({
     listSpendItems: jest.fn(),
     deleteSpendItem: jest.fn(),
     reviseLoanRate: jest.fn(),
+    previewLoanInstallment: jest.fn(),
+    editLoanInstallment: jest.fn(),
     getCards: jest.fn(),
     getPlans: jest.fn(),
     getRevolving: jest.fn(),
@@ -130,6 +133,78 @@ describe('CreditCardForm (table row 15)', () => {
 
     expect(t.settleHistory()).toBe(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---- loan edit sheet: inline-save Back blocking -------------------------
+
+const backTestLoan = {
+  id: 'loan-back-test',
+  name: 'บ้าน',
+  cardType: 'home_loan',
+  creditLimit: 0,
+  dueDay: 5
+};
+const backTestPlan = {
+  id: 'plan-back-test',
+  itemName: 'สัญญาบ้าน',
+  status: 'ongoing',
+  schedule: [{ no: 1, dueMonth: '2026-10', payment: 1000, principal: 900, interest: 100, paid: false }],
+  nextUnpaid: { no: 1 }
+};
+
+function LoanFormHarness({ onCloseSpy }: { onCloseSpy: () => void }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <LoanForm
+      open={open}
+      card={backTestLoan}
+      plan={backTestPlan}
+      onClose={() => { onCloseSpy(); setOpen(false); }}
+      onSubmit={jest.fn()}
+      onInstallmentEdited={jest.fn()}
+    />
+  );
+}
+
+describe('LoanForm inline schedule save (Back/Escape blocking)', () => {
+  it('blocks Back and Escape while save is in flight, then permits Back after save', async () => {
+    const t = harness();
+    const onClose = jest.fn();
+    const pendingSave = deferred<{ plan: unknown }>();
+    jest.mocked(creditCardAPI.previewLoanInstallment).mockResolvedValue({
+      preview: {
+        totalInterest: 100,
+        totalPayable: 1000,
+        schedule: [{ no: 1, dueMonth: '2026-10', payment: 1000, principal: 900, interest: 100 }]
+      }
+    } as never);
+    jest.mocked(creditCardAPI.editLoanInstallment).mockReturnValue(pendingSave.promise as never);
+    render(<LoanFormHarness onCloseSpy={onClose} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'แก้ค่างวด งวด 1' }));
+    fireEvent.change(screen.getByLabelText('ค่างวดใหม่ (บาท)'), { target: { value: '1000' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'ดูตัวอย่าง' }));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText('ยอดชำระรวม 1,000.00 บาท')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'บันทึกค่างวดใหม่' }));
+      await Promise.resolve();
+    });
+    expect(creditCardAPI.editLoanInstallment).toHaveBeenCalledWith('plan-back-test', 1, '1000');
+    expect(screen.getByRole('button', { name: 'ปิด' })).toBeDisabled();
+    expect(t.pressBack()).toBe(1);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'แก้ไขสินเชื่อบ้าน' })).toBeInTheDocument();
+
+    await act(async () => { pendingSave.resolve({ plan: backTestPlan }); });
+    expect(t.pressBack()).toBe(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'แก้ไขสินเชื่อบ้าน' })).toBeNull();
   });
 });
 
@@ -653,5 +728,35 @@ describe('Stage 4 additions: row 18 Escape, and the #17+#18 → #19 single-commi
     expect(t.router.replace).not.toHaveBeenCalled();
     // every pop so far was consumed by overlayHistory, none reached Next routing
     expect(t.beforePopStateResults.every(result => result === false)).toBe(true);
+  });
+});
+
+// ---- loan-form-split R-4 (tester supplement): create-mode swap across two forms, then Back ------------
+
+describe('pages/credits.tsx create sheet: CreditCardForm ⇄ LoanForm swap keeps one Back-to-close entry (R-4)', () => {
+  it('after credit → loan → credit swaps, one Back closes the sheet and nothing navigates', async () => {
+    const t = harness();
+    jest.mocked(creditCardAPI.getCards).mockResolvedValue({ cards: [], totals: null } as never);
+    jest.mocked(creditCardAPI.getPlans).mockResolvedValue({ plans: [] } as never);
+    jest.mocked(creditCardAPI.getRevolving).mockResolvedValue({ cycles: [], truncated: false } as never);
+    jest.mocked(creditCardAPI.listSpendItems).mockResolvedValue({ items: [], totals: {} } as never);
+    jest.mocked(userSettingsAPI.get).mockResolvedValue({ bankAccounts: [] } as never);
+    render(<CreditCardsPage />);
+    // this file's Layout stub drops headerActions, so use the empty-state เพิ่มบัตร button (same handleOpenAddCard)
+    fireEvent.click((await screen.findAllByRole('button', { name: /เพิ่มบัตร/ }))[0]);
+    expect(screen.getByRole('dialog', { name: 'เพิ่มบัตรเครดิต' })).toBeInTheDocument();
+    t.settleHistory();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'สินเชื่อบ้าน' }));
+    t.settleHistory();
+    expect(screen.getByRole('dialog', { name: 'เพิ่มสินเชื่อ' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'บัตรเครดิต' }));
+    t.settleHistory();
+    expect(screen.getByRole('dialog', { name: 'เพิ่มบัตรเครดิต' })).toBeInTheDocument();
+
+    expect(t.pressBack()).toBe(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(t.router.replace).not.toHaveBeenCalled();
+    expect(window.location.pathname).not.toBe('/previous-page');
   });
 });
