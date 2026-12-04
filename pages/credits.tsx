@@ -38,6 +38,7 @@ import { creditCardAPI, expenseAPI, userSettingsAPI } from '../src/shared/utils/
 import type { BankAccount } from '../src/shared/utils/bankAccountShape';
 import { applyPaidSequentially } from '../src/shared/utils/installmentBackdate';
 import { showToast } from '../src/shared/utils/frontend/toast';
+import { getLoanActionErrorMessage } from '../src/shared/utils/frontend/loanActionErrors';
 import { formatCurrency } from '../src/shared/utils/frontend/numberUtils';
 import { formatMonthKeyTH } from '../src/shared/utils/dateUtils';
 import { addMonths, buildSchedule, getCardDueMonth, getCurrentMonthKey, isLoanCardType, PLAN_STATUS, type CardType } from '../src/shared/utils/creditCardUtils';
@@ -679,7 +680,11 @@ export default function CreditCardsPage() {
     setSubmitting(true);
     try {
       if (editingPlan) {
-        await creditCardAPI.updatePlan(editingPlan.id, values);
+        await creditCardAPI.updatePlan(
+          editingPlan.id,
+          values,
+          options?.monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride: options.monthlyPaymentOverride } : undefined
+        );
         showToast('แก้ไขแผนผ่อนแล้ว');
       } else {
         if (!('startMonth' in values) || !('months' in values)) {
@@ -687,7 +692,10 @@ export default function CreditCardsPage() {
         }
         const planValues: PlanFormValues = values;
         setBackdateFailure(null);
-        const created = await creditCardAPI.createPlan(planValues);
+        const created = await creditCardAPI.createPlan(
+          planValues,
+          options?.monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride: options.monthlyPaymentOverride } : undefined
+        );
         const paidNos = options?.paidInstallmentNos ?? [];
         const serverSchedule: InstallmentScheduleEntry[] = Array.isArray(created?.plan?.schedule)
           ? created.plan.schedule
@@ -770,8 +778,14 @@ export default function CreditCardsPage() {
       setLockedCardId(null);
       await loadData({ silent: true });
     } catch (submitError) {
-      const message = (submitError as { message?: string } | null)?.message;
-      showToast(message || 'บันทึกแผนผ่อนไม่สำเร็จ', 'error');
+      // BR-CC-044 / I-6: a submission that carried an override maps the server's reason code
+      // through the same Thai text as the per-row editor, instead of the raw code/message.
+      if (options?.monthlyPaymentOverride !== undefined) {
+        showToast(getLoanActionErrorMessage(submitError, 'future_edit'), 'error');
+      } else {
+        const message = (submitError as { message?: string } | null)?.message;
+        showToast(message || 'บันทึกแผนผ่อนไม่สำเร็จ', 'error');
+      }
     } finally {
       setSubmitting(false);
     }

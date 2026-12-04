@@ -31,6 +31,8 @@ import {
 } from '../../../src/shared/utils/creditCardUtils';
 import { createLoanPlan } from '../../../src/shared/utils/backend/loanPlanFactory';
 import { withAudit } from '../../../lib/auditedMutation';
+import { applyLoanMonthlyPaymentOverride } from '../../../src/shared/utils/loanPaymentMath';
+import { loanMathFailureStatus } from '../../../src/shared/utils/backend/loanMathFailureStatus';
 
 const FINANCIAL_PATCH_FIELDS = [
   'totalPrice',
@@ -62,6 +64,31 @@ function countActivePlans(plans: CreditData['plans']) {
 
 function validationFailure(errors: Record<string, string>) {
   return { status: 400, body: { error: 'ข้อมูลแผนผ่อนไม่ถูกต้อง', errors } };
+}
+
+/**
+ * Applies `monthlyPaymentOverride` (BR-CC-044, I-3) to an in-flight loan plan before the single
+ * existing write. On success, only `schedule` / `monthlyPayment` / `totalInterest` / `totalPayable`
+ * are overwritten — `payoffAmount`, `changedPayment` and `loanPaymentEvents` from the helper's
+ * result are not persisted.
+ */
+function applyMonthlyPaymentOverride(
+  plan: CreditPlan,
+  override: unknown
+): { plan: CreditPlan } | { status: number; body: Record<string, unknown> } {
+  const result = applyLoanMonthlyPaymentOverride(plan, override);
+  if (!result.ok) {
+    return { status: loanMathFailureStatus(result.reason), body: { error: result.reason } };
+  }
+  return {
+    plan: {
+      ...plan,
+      schedule: result.value.schedule,
+      monthlyPayment: result.value.monthlyPayment,
+      totalInterest: result.value.totalInterest,
+      totalPayable: result.value.totalPayable
+    }
+  };
 }
 
 /** สร้างเอกสารแผนจากค่าที่ผ่าน validation แล้ว — ตารางผ่อนคำนวณที่ server เท่านั้น */
@@ -169,6 +196,8 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
   if (!input || typeof input !== 'object') {
     return res.status(400).json({ error: 'plan payload required' });
   }
+  const overridePresent = req.body?.monthlyPaymentOverride !== undefined;
+  const monthlyPaymentOverride = req.body?.monthlyPaymentOverride;
 
   let savedPlan: CreditPlan | null = null;
   let failure: { status: number; body: Record<string, unknown> } | null = null;
@@ -187,6 +216,11 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
     // สินเชื่อหนึ่งก้อนมีตารางเดียว ไม่ว่าสถานะใด — ลบถาวรแผนที่ยังไม่ชำระแล้วจึงสร้างใหม่ได้ (BR-CC-034)
     if (isLoanCardType(card.cardType) && data.plans.some(plan => plan?.cardId === card.id)) {
       failure = { status: 409, body: { error: 'loan already has a schedule' } };
+      return data;
+    }
+    // ค่างวดกำหนดเองใช้ได้เฉพาะแผนสินเชื่อ (BR-CC-044, I-3)
+    if (overridePresent && !isLoanCardType(card.cardType)) {
+      failure = { status: 400, body: { error: 'monthlyPaymentOverride requires a loan card' } };
       return data;
     }
 
@@ -221,7 +255,17 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
         failure = { status: 400, body: { error: 'paidInstallmentNos contains an installment that is not due' } };
         return data;
       }
-      savedPlan = createLoanPlan(value, paidNos);
+      const loanPlan = createLoanPlan(value, paidNos);
+      if (overridePresent) {
+        const overrideResult = applyMonthlyPaymentOverride(loanPlan, monthlyPaymentOverride);
+        if ('status' in overrideResult) {
+          failure = overrideResult;
+          return data;
+        }
+        savedPlan = overrideResult.plan;
+      } else {
+        savedPlan = loanPlan;
+      }
     } else {
       savedPlan = composePlan(null, value);
     }
@@ -241,7 +285,10 @@ async function handlePut(req: NextApiRequest, res: NextApiResponse, userId: stri
     return res.status(400).json({ error: 'planId and patch required' });
   }
 
-  const touchesFinancials = FINANCIAL_PATCH_FIELDS.some(field => patch[field] !== undefined);
+  const overridePresent = req.body?.monthlyPaymentOverride !== undefined;
+  const monthlyPaymentOverride = req.body?.monthlyPaymentOverride;
+  // ค่างวดกำหนดเองนับเป็นการแก้ตัวเลขทางการเงินของแผนเสมอ (BR-CC-044) — ต้องผ่าน guard เดียวกับงวดที่ชำระแล้ว/ปรับอัตราดอกเบี้ย
+  const touchesFinancials = FINANCIAL_PATCH_FIELDS.some(field => patch[field] !== undefined) || overridePresent;
   let savedPlan: CreditPlan | null = null;
   let failure: { status: number; body: Record<string, unknown> } | null = null;
 
@@ -294,6 +341,11 @@ async function handlePut(req: NextApiRequest, res: NextApiResponse, userId: stri
       failure = { status: 409, body: { error: 'loan already has a schedule' } };
       return data;
     }
+    // ค่างวดกำหนดเองใช้ได้เฉพาะแผนสินเชื่อ (BR-CC-044, I-3)
+    if (overridePresent && !isLoanCardType(card.cardType)) {
+      failure = { status: 400, body: { error: 'monthlyPaymentOverride requires a loan card' } };
+      return data;
+    }
     // บังคับ purchaseDate เฉพาะแผนที่มีค่านี้อยู่แล้ว — แผนเก่า (legacy, ไม่มี purchaseDate) แก้ไขได้โดยไม่ต้องกรอกย้อนหลัง (D-1, AC-PD-13/23)
     const { valid, errors, value } = validatePlanInput(merged, {
       requirePurchaseDate: Boolean(existing?.purchaseDate),
@@ -304,7 +356,17 @@ async function handlePut(req: NextApiRequest, res: NextApiResponse, userId: stri
       return data;
     }
 
-    savedPlan = composePlan(existing, value);
+    const composed = composePlan(existing, value);
+    if (overridePresent) {
+      const overrideResult = applyMonthlyPaymentOverride(composed, monthlyPaymentOverride);
+      if ('status' in overrideResult) {
+        failure = overrideResult;
+        return data;
+      }
+      savedPlan = overrideResult.plan;
+    } else {
+      savedPlan = composed;
+    }
     const plans = [...data.plans];
     plans[index] = savedPlan;
     return { ...data, plans };

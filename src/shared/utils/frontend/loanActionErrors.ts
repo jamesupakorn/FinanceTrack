@@ -16,7 +16,7 @@ export function getLoanActionErrorMessage(error: unknown, action: LoanActionErro
     no_unpaid_installment: 'สินเชื่อนี้ไม่มีงวดค้างชำระ',
     installment_not_paid: 'งวดนี้ยังไม่มีรายการชำระให้แก้ไข',
     paid_after_target: 'มีงวดหลังจากนี้ที่ชำระแล้ว จึงแก้ค่างวดนี้ไม่ได้',
-    payment_closes_before_term: 'ยอดนี้ทำให้ปิดสินเชื่อก่อนเดือนสิ้นสุดเดิม กรุณาใช้รายการชำระเพื่อปิดแทน',
+    payment_closes_before_term: 'ยอดนี้ทำให้ปิดสินเชื่อก่อนเดือนสิ้นสุดเดิม กรุณากรอกยอดที่น้อยกว่านี้',
     last_installment_must_payoff: 'งวดสุดท้ายต้องชำระยอดคงเหลือทั้งหมด',
     correction_invalid: 'ยอดปรับต้องไม่เป็นศูนย์ และยอดสุทธิต้องมากกว่าศูนย์',
     invalid_schedule: 'ตารางสินเชื่อไม่สมบูรณ์ กรุณาโหลดหน้าใหม่',

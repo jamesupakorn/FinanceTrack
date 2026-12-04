@@ -555,15 +555,31 @@ export const creditCardAPI = {
 		body: withUserPayload({ cardId })
 	}),
 	getPlans: async (filters: Record<string, string | number | undefined | null> = {}): Promise<any> => jsonFetch(buildUrl(CREDIT_CARD_PLANS_URL, filters)),
-	createPlan: async (plan: Record<string, unknown>): Promise<any> => jsonFetch(CREDIT_CARD_PLANS_URL, {
+	// options.monthlyPaymentOverride (BR-CC-044, I-4): ส่งเป็น key ระดับบนสุดเฉพาะตอนมีค่าจริง — ไม่มี options
+	// หรือไม่ระบุ key นี้ แล้ว body จะเหมือนก่อนมี feature นี้ทุก byte
+	createPlan: async (
+		plan: Record<string, unknown>,
+		options?: { monthlyPaymentOverride?: number }
+	): Promise<any> => jsonFetch(CREDIT_CARD_PLANS_URL, {
 		method: 'POST',
 		headers: JSON_HEADERS,
-		body: withUserPayload({ plan })
+		body: withUserPayload({
+			plan,
+			...(options?.monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride: options.monthlyPaymentOverride } : {})
+		})
 	}),
-	updatePlan: async (planId: string, patch: Record<string, unknown>): Promise<any> => jsonFetch(CREDIT_CARD_PLANS_URL, {
+	updatePlan: async (
+		planId: string,
+		patch: Record<string, unknown>,
+		options?: { monthlyPaymentOverride?: number }
+	): Promise<any> => jsonFetch(CREDIT_CARD_PLANS_URL, {
 		method: 'PUT',
 		headers: JSON_HEADERS,
-		body: withUserPayload({ planId, patch })
+		body: withUserPayload({
+			planId,
+			patch,
+			...(options?.monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride: options.monthlyPaymentOverride } : {})
+		})
 	}),
 	setInstallmentPaid: async (planId: string, installmentNo: number | string, paid: boolean): Promise<any> => jsonFetch(CREDIT_CARD_PLANS_URL, {
 		method: 'PATCH',

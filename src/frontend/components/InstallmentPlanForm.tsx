@@ -19,8 +19,12 @@ import {
   computeStartMonthFromPurchase,
   isValidPurchaseDate,
   formatIsoDateTH,
-  formatDayLabel
+  formatDayLabel,
+  round2,
+  toAmount
 } from '../../shared/utils/creditCardUtils';
+import { applyLoanMonthlyPaymentOverride } from '../../shared/utils/loanPaymentMath';
+import { getLoanActionErrorMessage } from '../../shared/utils/frontend/loanActionErrors';
 import { formatMonthKeyTH, THAI_MONTH_LABELS } from '../../shared/utils/dateUtils';
 import { BANK_ISSUERS, isBankIssuerKey } from '../../shared/utils/creditCardBankCatalog';
 import { formatCurrency, parseAndFormat } from '../../shared/utils/frontend/numberUtils';
@@ -37,6 +41,8 @@ export interface PlanSubmitOptions {
   paidInstallmentNos: number[];
   /** D4 / Decision R: forwards live per-row progress during a loan's sequential backdated save. */
   onProgress?: (done: number, total: number) => void;
+  /** BR-CC-044 / I-5: the user-chosen monthly installment for a loan plan (undefined = none). */
+  monthlyPaymentOverride?: number;
 }
 
 export type PlanSubmitValues = ValidatedPlanValue | Pick<ValidatedPlanValue, 'itemName'>;
@@ -45,6 +51,7 @@ interface BackdateState {
   values: ValidatedPlanValue;
   rows: TickableInstallment[];
   currentMonthKey: string;
+  monthlyPaymentOverride?: number;
 }
 
 interface InstallmentCardOption {
@@ -59,6 +66,7 @@ interface InstallmentCardOption {
 
 interface InstallmentScheduleItem {
   paid?: boolean;
+  payment?: number | string;
 }
 
 interface InstallmentPlanRecord {
@@ -88,6 +96,8 @@ interface PlanFormState {
   manualFeePerMonth: string;
   annualRate: string;
   calcMethod: string;
+  /** '' = ใช้ค่างวดที่ระบบคำนวณ (BR-CC-044, I-5) — loan mode only, ignored outside it. */
+  monthlyPaymentOverride: string;
 }
 
 interface InstallmentPlanFormProps {
@@ -150,12 +160,33 @@ function buildCycleHelperText(card: InstallmentCardOption | undefined): string {
   return `คำนวณจากวันสรุปยอดของบัตร (วันที่ ${label})${suffix}`;
 }
 
+/**
+ * Case A prefill (BR-CC-044, I-5, user decision Q3): if the plan's stored row 1 payment differs
+ * from today's `buildSchedule` for the same inputs, the stored amount is a previously-set override
+ * — prefill it so saving (even an unrelated edit) keeps reproducing it. Equal → leave the field empty.
+ * Only ever called for a zero-paid loan plan with more than one month.
+ */
+function computeLoanOverridePrefill(plan: InstallmentPlanRecord | null, cardType: unknown): string {
+  if (!plan || !plan.months || plan.months <= 1) return '';
+  const paidCount = Array.isArray(plan.schedule) ? plan.schedule.filter(row => row?.paid === true).length : 0;
+  if (paidCount > 0) return '';
+  const storedFirst = plan.schedule?.[0]?.payment;
+  if (storedFirst === undefined || storedFirst === null) return '';
+  const result = validatePlanInput({ ...plan, annualRate: plan.annualRate ?? undefined }, { requirePurchaseDate: Boolean(plan.purchaseDate), cardType });
+  if (!result.valid) return '';
+  const fresh = buildSchedule({ ...result.value, calcMethod: result.value.calcMethod ?? undefined });
+  const freshFirst = fresh.schedule[0]?.payment;
+  if (freshFirst === undefined) return '';
+  return round2(toAmount(storedFirst)) !== freshFirst ? parseAndFormat(storedFirst) : '';
+}
+
 function createInitialForm(
   plan: InstallmentPlanRecord | null,
   lockedCardId: string | null,
   cards: InstallmentCardOption[]
 ): PlanFormState {
-  const loan = isLoanCardType(cards.find(item => item.id === (plan?.cardId || lockedCardId))?.cardType);
+  const cardType = cards.find(item => item.id === (plan?.cardId || lockedCardId))?.cardType;
+  const loan = isLoanCardType(cardType);
   const presets = loan ? LOAN_MONTH_PRESETS : MONTH_PRESETS;
   if (plan) {
     return {
@@ -171,7 +202,8 @@ function createInitialForm(
       annualRate: plan.interestMode === 'calculated' ? String(plan.annualRate ?? '') : '',
       calcMethod: plan.calcMethod || 'flat',
       // Loans are always calculated + effective (BR-CC-035); the radios are hidden so force the hidden fields.
-      ...(loan ? { interestMode: 'calculated', calcMethod: 'effective' } : {})
+      ...(loan ? { interestMode: 'calculated', calcMethod: 'effective' } : {}),
+      monthlyPaymentOverride: loan ? computeLoanOverridePrefill(plan, cardType) : ''
     };
   }
   // The unlocked picker lists credit cards only — a loan's one plan is always added locked to it (BR-CC-034).
@@ -191,8 +223,17 @@ function createInitialForm(
     interestMode: 'calculated',
     manualFeePerMonth: '',
     annualRate: '',
-    calcMethod: loan ? 'effective' : 'flat'
+    calcMethod: loan ? 'effective' : 'flat',
+    // Case B always starts empty (UX_SPEC §3) — there is no stored schedule to compare against yet.
+    monthlyPaymentOverride: ''
   };
+}
+
+/** 'local_invalid' is the client-only check (UX_SPEC §3); other reasons map through the server-shaped text. */
+function overrideErrorMessage(reason: string | null): string | null {
+  if (!reason) return null;
+  if (reason === 'local_invalid') return 'กรุณากรอกค่างวดมากกว่า 0';
+  return getLoanActionErrorMessage({ code: reason }, 'future_edit');
 }
 
 export default function InstallmentPlanForm({
@@ -254,7 +295,12 @@ export default function InstallmentPlanForm({
   useEffect(() => {
     if (!open || !loanMode) return;
     setForm(prev => (plan
-      ? { ...prev, interestMode: 'calculated', calcMethod: 'effective' }
+      ? {
+        ...prev,
+        interestMode: 'calculated',
+        calcMethod: 'effective',
+        monthlyPaymentOverride: computeLoanOverridePrefill(plan, lockedCardType)
+      }
       : (prev.calcMethod === 'effective' ? prev : createInitialForm(null, lockedCardId, cards))));
     setPreviewToken(token => token + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -309,15 +355,56 @@ export default function InstallmentPlanForm({
   // อ่านจาก ref เพื่อให้พรีวิวอัปเดตเฉพาะตอนที่ previewToken เปลี่ยน (blur / เปลี่ยน select)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const preview = useMemo(() => {
-    const result = validatePlanInput(formRef.current, { requirePurchaseDate, cardType: lockedCardType });
+    const currentForm = formRef.current;
+    const result = validatePlanInput(currentForm, { requirePurchaseDate, cardType: lockedCardType });
     if (!result.valid) return null;
     const computed = buildSchedule({ ...result.value, calcMethod: result.value.calcMethod ?? undefined });
-    return {
+    const base = {
       ...computed,
       firstMonth: computed.schedule[0]?.dueMonth || '',
-      lastMonth: computed.schedule[computed.schedule.length - 1]?.dueMonth || ''
+      lastMonth: computed.schedule[computed.schedule.length - 1]?.dueMonth || '',
+      calculatedMonthlyPayment: computed.monthlyPayment,
+      overrideActive: false,
+      overrideError: null as string | null,
+      finalRowPayment: undefined as number | undefined
+    };
+
+    // ค่างวดกำหนดเอง (BR-CC-044, I-5): preview-only, แยกจาก buildSchedule ด้านบนเพื่อให้ยังมี
+    // "ค่าที่ระบบคำนวณ" เดิมให้แสดงใน placeholder/helper ได้แม้ override จะ active
+    const overrideRaw = currentForm.monthlyPaymentOverride.trim();
+    if (!isLoanCardType(lockedCardType) || result.value.months <= 1 || overrideRaw === '') return base;
+
+    const parsedOverride = toAmount(overrideRaw);
+    if (!Number.isFinite(parsedOverride) || parsedOverride <= 0) {
+      return { ...base, overrideError: 'local_invalid' };
+    }
+
+    const overrideResult = applyLoanMonthlyPaymentOverride({ ...result.value, schedule: computed.schedule }, parsedOverride);
+    if (!overrideResult.ok) {
+      return { ...base, overrideError: overrideResult.reason };
+    }
+
+    const overriddenSchedule = overrideResult.value.schedule;
+    return {
+      ...base,
+      monthlyPayment: overrideResult.value.monthlyPayment,
+      totalInterest: overrideResult.value.totalInterest,
+      totalPayable: overrideResult.value.totalPayable,
+      schedule: overriddenSchedule,
+      firstMonth: overriddenSchedule[0]?.dueMonth || '',
+      lastMonth: overriddenSchedule[overriddenSchedule.length - 1]?.dueMonth || '',
+      overrideActive: true,
+      finalRowPayment: overriddenSchedule[overriddenSchedule.length - 1]?.payment
     };
   }, [previewToken]);
+
+  // ใช้เทียบว่าค่าปัจจุบันยังเท่ากับค่าที่ prefill ไว้ตอนเปิดฟอร์มหรือไม่ (เพื่อสลับ helper text, J-LPO-3)
+  // useMemo: หลีกเลี่ยงการ rebuild ตารางผ่อนเต็ม (สูงสุด 480 แถว) ทุก re-render/keystroke — ต้องอยู่ก่อน
+  // `if (!open) return null;` ด้านล่างเสมอ ไม่งั้นจะเรียก hook ไม่ครบจำนวนเมื่อ open สลับค่า (Rules of Hooks)
+  const prefillOverride = useMemo(
+    () => (loanMode && plan ? computeLoanOverridePrefill(plan, lockedCardType) : ''),
+    [loanMode, plan, lockedCardType]
+  );
 
   // row 17 (spec §I5): onBack = the same onClose the ✕/backdrop/"ยกเลิก"/Escape paths already use
   useBackToClose(open, () => onClose?.());
@@ -383,6 +470,28 @@ export default function InstallmentPlanForm({
       dialogRef.current?.querySelector<HTMLElement>(`[name="${firstInvalid}"]`)?.focus();
       return;
     }
+
+    // ค่างวดกำหนดเอง (BR-CC-044, I-5): active เฉพาะโหมดสินเชื่อ, งวด > 1 และมีค่าในช่อง
+    const overrideActive = loanMode && result.value.months > 1 && form.monthlyPaymentOverride.trim() !== '';
+    let monthlyPaymentOverride: number | undefined;
+    if (overrideActive) {
+      const parsedOverride = toAmount(form.monthlyPaymentOverride);
+      const overrideInvalidLocally = !Number.isFinite(parsedOverride) || parsedOverride <= 0;
+      const overrideCheck = overrideInvalidLocally
+        ? { ok: false as const, reason: 'local_invalid' }
+        : applyLoanMonthlyPaymentOverride(
+          { ...result.value, schedule: buildSchedule({ ...result.value, calcMethod: result.value.calcMethod ?? undefined }).schedule },
+          parsedOverride
+        );
+      if (!overrideCheck.ok) {
+        setErrors({ monthlyPaymentOverride: overrideErrorMessage(overrideCheck.reason) || '' });
+        showToast('กรุณาตรวจสอบข้อมูลแผนผ่อนอีกครั้ง', 'error');
+        dialogRef.current?.querySelector<HTMLElement>('[name="monthlyPaymentOverride"]')?.focus();
+        return;
+      }
+      monthlyPaymentOverride = parsedOverride;
+    }
+
     setErrors({});
     if (!plan) {
       const currentMonthKey = getCurrentMonthKey();
@@ -397,11 +506,20 @@ export default function InstallmentPlanForm({
         cardDueMonthOffset(selectedCard ?? {})
       );
       if (rows.length > 0) {
-        setBackdate({ values: result.value, rows, currentMonthKey });
+        setBackdate({
+          values: result.value,
+          rows,
+          currentMonthKey,
+          ...(monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride } : {})
+        });
         return;
       }
     }
-    onSubmit?.(result.value);
+    if (monthlyPaymentOverride !== undefined) {
+      onSubmit?.(result.value, { paidInstallmentNos: [], monthlyPaymentOverride });
+    } else {
+      onSubmit?.(result.value);
+    }
   };
 
   const handleBackdateCancel = () => {
@@ -416,7 +534,8 @@ export default function InstallmentPlanForm({
       // bag shape byte-identical (hard constraint: credit-card behaviour unchanged).
       await Promise.resolve(onSubmit?.(backdate.values, {
         paidInstallmentNos,
-        ...(loanMode ? { onProgress: (done: number, total: number) => setProgress({ done, total }) } : {})
+        ...(loanMode ? { onProgress: (done: number, total: number) => setProgress({ done, total }) } : {}),
+        ...(backdate.monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride: backdate.monthlyPaymentOverride } : {})
       }));
     } finally {
       setBackdate(null);
@@ -437,6 +556,17 @@ export default function InstallmentPlanForm({
   const setLoanStartMonth = (year: number, month: number) => {
     setFieldAndPreview('startMonth', `${year}-${String(month).padStart(2, '0')}`);
   };
+
+  // ค่างวดกำหนดเอง (BR-CC-044, I-5): แสดงเฉพาะโหมดสินเชื่อ, ยังไม่ล็อกการเงิน และงวด > 1 (E-LPO-1/11)
+  const overrideVisible = loanMode && !financialsLocked && Number(form.months) > 1;
+  const overrideActiveNow = overrideVisible && form.monthlyPaymentOverride.trim() !== '';
+  const liveOverrideError = overrideActiveNow && preview ? overrideErrorMessage(preview.overrideError) : null;
+  const overrideFieldError = errors.monthlyPaymentOverride || liveOverrideError || undefined;
+  const isPrefilledOverride = prefillOverride !== '' && form.monthlyPaymentOverride === prefillOverride;
+  const finalRowRegularAmount = preview?.overrideActive ? preview.monthlyPayment : 0;
+  const finalRowAmount = preview?.overrideActive ? (preview.finalRowPayment ?? 0) : 0;
+  const finalRowWarning = Boolean(preview?.overrideActive) && finalRowRegularAmount > 0
+    && (finalRowAmount > finalRowRegularAmount * 1.5 || finalRowAmount < finalRowRegularAmount * 0.5);
 
   return (
     <div
@@ -715,13 +845,53 @@ export default function InstallmentPlanForm({
               </fieldset>
               )}
 
+              {overrideVisible && (
+                <div className="flex flex-col gap-space-1">
+                  <label className={LABEL} htmlFor="ip-payment-override">ค่างวดที่ต้องการ (บาท)</label>
+                  <input
+                    id="ip-payment-override"
+                    name="monthlyPaymentOverride"
+                    type="text"
+                    inputMode="decimal"
+                    className={INPUT}
+                    value={form.monthlyPaymentOverride}
+                    onChange={(event) => {
+                      setField('monthlyPaymentOverride', event.target.value);
+                      if (errors.monthlyPaymentOverride) setErrors(prev => ({ ...prev, monthlyPaymentOverride: '' }));
+                    }}
+                    onBlur={(event) => {
+                      if (event.target.value.trim()) setField('monthlyPaymentOverride', parseAndFormat(event.target.value));
+                      refreshPreview();
+                    }}
+                    placeholder={preview ? `ระบบคำนวณ ${formatCurrency(preview.calculatedMonthlyPayment)}` : 'เช่น 12,000'}
+                    aria-invalid={overrideFieldError ? 'true' : undefined}
+                    aria-describedby={`ip-payment-override-help${overrideFieldError ? ' plan-monthlyPaymentOverride-error' : ''}`}
+                  />
+                  <span id="ip-payment-override-help" className={HELPER}>
+                    {isPrefilledOverride
+                      ? `ค่างวดนี้กำหนดเองไว้ก่อนหน้า — ลบออกเพื่อกลับไปใช้ค่าที่ระบบคำนวณ (${formatCurrency(preview?.calculatedMonthlyPayment ?? 0)} บาท)`
+                      : 'เว้นว่างเพื่อใช้ค่างวดที่ระบบคำนวณ · ทุกงวดจะเท่ากับยอดนี้ ยกเว้นงวดสุดท้ายที่ปรับให้ปิดยอดพอดี'}
+                  </span>
+                  {overrideFieldError && <span id="plan-monthlyPaymentOverride-error" className={ERROR_TEXT}>{overrideFieldError}</span>}
+                </div>
+              )}
+
               <div className="h-px bg-border-subtle" />
               {preview && (
                 <div className="flex flex-col gap-space-2 rounded-sm border border-border-default bg-surface-2 p-space-4" aria-live="polite">
                   <h3 className="m-0 text-sm font-bold text-primary">สรุปแผนผ่อน</h3>
-                  <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">ยอดชำระต่องวด</span><span className="font-[family-name:var(--font-numeric)] text-lg font-bold tabular-nums text-primary">{formatCurrency(preview.monthlyPayment)} บาท</span></div>
+                  <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">ยอดชำระต่องวด{preview.overrideActive && ' (กำหนดเอง)'}</span><span className="font-[family-name:var(--font-numeric)] text-lg font-bold tabular-nums text-primary">{formatCurrency(preview.monthlyPayment)} บาท</span></div>
                   <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">ดอกเบี้ยรวม</span><span className="font-[family-name:var(--font-numeric)] font-semibold tabular-nums text-primary">{formatCurrency(preview.totalInterest)} บาท</span></div>
                   <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">ยอดชำระทั้งหมด</span><span className="font-[family-name:var(--font-numeric)] font-semibold tabular-nums text-primary">{formatCurrency(preview.totalPayable)} บาท</span></div>
+                  {preview.overrideActive && (
+                    <div className="flex items-center justify-between gap-space-3 text-sm">
+                      <span className="text-tertiary">ยอดงวดสุดท้าย</span>
+                      <span className={`flex items-center gap-space-1 font-[family-name:var(--font-numeric)] font-semibold tabular-nums ${finalRowWarning ? 'text-warn' : 'text-primary'}`}>
+                        {finalRowWarning && <Icons.AlertTriangle size={14} />}
+                        {formatCurrency(preview.finalRowPayment ?? 0)} บาท
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">งวดแรก</span><span className="font-semibold text-primary">{formatMonthKeyTH(preview.firstMonth)}</span></div>
                   <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">งวดสุดท้าย</span><span className="font-semibold text-primary">{formatMonthKeyTH(preview.lastMonth)}</span></div>
                   <button type="button" className={`min-h-11 rounded-sm border border-border-default bg-surface-1 text-sm font-semibold text-secondary ${FOCUS_RING}`} onClick={() => setScheduleOpen(value => !value)} aria-expanded={scheduleOpen}>{scheduleOpen ? 'ซ่อนตารางผ่อน' : 'ดูตารางผ่อนทั้งหมด'}</button>

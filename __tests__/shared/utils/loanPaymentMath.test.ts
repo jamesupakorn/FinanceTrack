@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import { buildEffectiveSchedule } from '../../../src/shared/utils/creditCardAmortization';
 import {
+  applyLoanMonthlyPaymentOverride,
   correctLoanPayment,
   editFutureLoanInstallment,
   getLoanPayoffAmount,
@@ -197,3 +198,78 @@ describe('editFutureLoanInstallment', () => {
     expect(result.value.schedule[2].interest).toBeGreaterThan(result.value.schedule[1].interest);
   });
 });
+
+// BR-CC-044 / ADR-038 / I-1
+describe('applyLoanMonthlyPaymentOverride', () => {
+  test('AC-LPO-01/02: rows 1..N-2 equal the override, totals balance, row N trues up', () => {
+    const plan = makePlan(6, 6);
+    const result = applyLoanMonthlyPaymentOverride(plan, 150);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.schedule.slice(0, 5).every(row => row.payment === 150)).toBe(true);
+    expect(result.value.monthlyPayment).toBe(150);
+    const totalPrincipal = result.value.schedule.reduce((sum, row) => sum + row.principal, 0);
+    expect(Math.round(totalPrincipal * 100) / 100).toBe(1200);
+    const totalPayment = result.value.schedule.reduce((sum, row) => sum + row.payment, 0);
+    expect(Math.round(totalPayment * 100) / 100).toBe(result.value.totalPayable);
+  });
+
+  test('AC-LPO-03: equals calling editFutureLoanInstallment for 1..N-1 by hand', () => {
+    const plan = makePlan(6, 6);
+    let current: LoanMathPlan = plan;
+    let manual: ReturnType<typeof editFutureLoanInstallment> = { ok: true, value: { schedule: plan.schedule as never, loanPaymentEvents: [], monthlyPayment: 0, totalInterest: 0, totalPayable: 0, payoffAmount: 0 } };
+    for (let no = 1; no <= 5; no += 1) {
+      manual = editFutureLoanInstallment(current, no, 150);
+      if (!manual.ok) throw new Error(`unexpected failure at row ${no}: ${manual.reason}`);
+      current = { ...current, schedule: manual.value.schedule };
+    }
+    const result = applyLoanMonthlyPaymentOverride(plan, 150);
+    expect(result).toEqual(manual);
+  });
+
+  test('AC-LPO-04: non-numeric/≤0 amount is amount_invalid', () => {
+    const plan = makePlan(6, 6);
+    expect(applyLoanMonthlyPaymentOverride(plan, 0)).toEqual({ ok: false, reason: 'amount_invalid' });
+    expect(applyLoanMonthlyPaymentOverride(plan, 'abc')).toEqual({ ok: false, reason: 'amount_invalid' });
+  });
+
+  test('AC-LPO-04: an amount exceeding a non-final row payoff is amount_exceeds_payoff', () => {
+    const plan = makePlan(6, 6);
+    const result = applyLoanMonthlyPaymentOverride(plan, 100000);
+    expect(result).toEqual({ ok: false, reason: 'amount_exceeds_payoff' });
+  });
+
+  test('AC-LPO-04: an amount equal to a non-final row payoff is payment_closes_before_term', () => {
+    const plan = makePlan(6, 6);
+    const payoffAtRow1 = round2(1200 * (1 + (6 / 100 / 12)));
+    const result = applyLoanMonthlyPaymentOverride(plan, payoffAtRow1);
+    expect(result).toEqual({ ok: false, reason: 'payment_closes_before_term' });
+  });
+
+  test('AC-LPO-05: N=1 is a no-op success', () => {
+    const plan = makePlan(1, 6);
+    const result = applyLoanMonthlyPaymentOverride(plan, 9999);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.schedule).toEqual(plan.schedule);
+  });
+
+  test('AC-LPO-06: an amount below row 1\'s interest is accepted (no interest-floor rejection)', () => {
+    const plan = makePlan(6, 6);
+    const tinyAmount = 1;
+    const result = applyLoanMonthlyPaymentOverride(plan, tinyAmount);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.schedule[0].payment).toBe(1);
+    expect(result.value.schedule[0].principal).toBeLessThan(0);
+  });
+
+  test('invalid plan input returns a normalisation failure unchanged', () => {
+    const result = applyLoanMonthlyPaymentOverride({}, 300);
+    expect(result).toEqual({ ok: false, reason: 'invalid_plan' });
+  });
+});
+
+function round2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}

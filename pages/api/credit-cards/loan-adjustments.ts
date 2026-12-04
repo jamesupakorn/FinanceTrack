@@ -6,12 +6,12 @@ import { updateUserCreditData, getUserCreditData, type CreditPlan } from '../../
 import { validateApiRequest } from '../../../src/shared/utils/backend/apiRequestValidation';
 import { rethrowIfTransientTransactionError } from '../../../src/shared/utils/backend/mongoTransactionErrors';
 import { isLoanCardType, resolvePlanStatus, PLAN_STATUS, summarisePlan } from '../../../src/shared/utils/creditCardUtils';
+import { loanMathFailureStatus } from '../../../src/shared/utils/backend/loanMathFailureStatus';
 import {
   correctLoanPayment,
   editFutureLoanInstallment,
   getLoanPayoffAmount,
   recordLoanPayment,
-  type LoanMathFailure,
   type LoanMathPlan,
   type LoanMathResult
 } from '../../../src/shared/utils/loanPaymentMath';
@@ -22,15 +22,8 @@ function isAction(value: unknown): value is Action {
   return value === 'payment' || value === 'correction' || value === 'future_edit';
 }
 
-function failureStatus(reason: LoanMathFailure): number {
-  if (reason === 'installment_not_found') return 404;
-  if (reason === 'amount_invalid' || reason === 'amount_below_scheduled'
-    || reason === 'amount_exceeds_payoff' || reason === 'correction_invalid') return 400;
-  return 409;
-}
-
 function sendMathFailure(res: NextApiResponse, result: Extract<LoanMathResult, { ok: false }>) {
-  return res.status(failureStatus(result.reason)).json({ error: result.reason });
+  return res.status(loanMathFailureStatus(result.reason)).json({ error: result.reason });
 }
 
 async function handlePreview(req: NextApiRequest, res: NextApiResponse, userId: string) {
@@ -117,7 +110,7 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
     }
     if (!result.ok) {
       failure = {
-        status: failureStatus(result.reason),
+        status: loanMathFailureStatus(result.reason),
         body: {
           error: result.reason,
           ...(action === 'payment' ? { payoffAmount: getLoanPayoffAmount(existing) } : {})

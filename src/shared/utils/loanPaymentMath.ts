@@ -463,6 +463,34 @@ export function correctLoanPayment(
   return { ok: true, value: withPlanProjection(updatedPlan, schedule, events) };
 }
 
+/**
+ * Sets the monthly installment of a loan plan to a user-chosen amount (BR-CC-044, ADR-038).
+ * Rows 1…N-1 are driven to `paymentInput` by repeatedly applying the existing
+ * `editFutureLoanInstallment` for each row in order; row N trues up to close the balance
+ * (the same amortization tail that `editFutureLoanInstallment` already produces). This is the
+ * only algorithm used — there is no new amortization math here (ADR-038 §1).
+ */
+export function applyLoanMonthlyPaymentOverride(
+  input: LoanMathPlan,
+  paymentInput: unknown
+): LoanMathResult {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+
+  const totalRows = plan.schedule.length;
+  let current: LoanMathPlan = input;
+  let last: LoanMathResult = { ok: true, value: withPlanProjection(plan, plan.schedule, plan.events) };
+
+  for (let no = 1; no <= totalRows - 1; no += 1) {
+    const result = editFutureLoanInstallment(current, no, paymentInput);
+    if (!result.ok) return result;
+    last = result;
+    current = { ...current, schedule: result.value.schedule };
+  }
+
+  return last;
+}
+
 export function editFutureLoanInstallment(
   input: LoanMathPlan,
   installmentNo: number,

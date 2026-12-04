@@ -457,6 +457,100 @@ describe.each<Mode>(['json', 'mongo'])('loan cards — %s mode', (mode) => {
     expect(ok.body.plan.schedule).toHaveLength(300);
   });
 
+  // --- monthlyPaymentOverride (BR-CC-044, ADR-038, I-3) ----------------------------------------
+
+  it('AC-LPO-07: POST with a valid monthlyPaymentOverride → 200, rows 1..N-1 = X, monthlyPayment = X', async () => {
+    await seed({ cards: [makeLoan()] });
+    const res = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 1200, months: 6, annualRate: 6 }, monthlyPaymentOverride: 150 }
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.plan.monthlyPayment).toBe(150);
+    expect(res.body.plan.schedule.slice(0, 5).every((row: Row) => row.payment === 150)).toBe(true);
+    const stored = (await readDoc()).plans[0];
+    expect((stored.schedule as Row[]).slice(0, 5).every(row => row.payment === 150)).toBe(true);
+  });
+
+  it('AC-LPO-08: PUT with a valid override → 200; a later PUT with no override → back to buildSchedule', async () => {
+    await seed({ cards: [makeLoan()] });
+    const created = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 1200, months: 6, annualRate: 6 } }
+    });
+    const planId = created.body.plan.id;
+    const calculatedFirstPayment = created.body.plan.schedule[0].payment;
+
+    const overridden = await call(handlers.plans, 'PUT', {
+      body: { planId, patch: { itemName: 'บ้านหลังแรก (แก้ไข)' }, monthlyPaymentOverride: 150 }
+    });
+    expect(overridden.status).toBe(200);
+    expect(overridden.body.plan.schedule[0].payment).toBe(150);
+
+    // ต้องแตะ field การเงินอย่างน้อยหนึ่งตัวเพื่อให้ composePlan คำนวณตารางใหม่ (ไม่ใช่กิ่ง rename-only)
+    const reverted = await call(handlers.plans, 'PUT', { body: { planId, patch: { totalPrice: 1200 } } });
+    expect(reverted.status).toBe(200);
+    expect(reverted.body.plan.schedule[0].payment).toBe(calculatedFirstPayment);
+  });
+
+  it('AC-LPO-09: an override on a credit_card plan → 400, nothing written (POST and PUT)', async () => {
+    await seed({ cards: [makeCard()] });
+    const postRes = await call(handlers.plans, 'POST', {
+      body: {
+        plan: { cardId: CARD_ID, itemName: 'ทีวี', totalPrice: 1200, months: 12, startMonth: '2026-12', purchaseDate: '2026-11-15' },
+        monthlyPaymentOverride: 150
+      }
+    });
+    expect(postRes.status).toBe(400);
+    expect(postRes.body).toEqual({ error: 'monthlyPaymentOverride requires a loan card' });
+    expect((await readDoc()).plans).toEqual([]);
+
+    await seed({ cards: [makeCard()], plans: [makePlan(CARD_ID, 'ip_c0ffee000001')] });
+    const putRes = await call(handlers.plans, 'PUT', {
+      body: { planId: 'ip_c0ffee000001', patch: { itemName: 'x' }, monthlyPaymentOverride: 150 }
+    });
+    expect(putRes.status).toBe(400);
+    expect(putRes.body).toEqual({ error: 'monthlyPaymentOverride requires a loan card' });
+  });
+
+  it('AC-LPO-10: a rejected override → the mapped status/body, nothing written', async () => {
+    await seed({ cards: [makeLoan()] });
+    const before = await readDoc();
+    const res = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 1200, months: 6, annualRate: 6 }, monthlyPaymentOverride: 0 }
+    });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'amount_invalid' });
+    expect(await readDoc()).toEqual(before);
+  });
+
+  it('AC-LPO-11: PUT with only { itemName } plus an override on a plan with a paid installment → 409', async () => {
+    await seed({
+      cards: [makeLoan()],
+      plans: [makePlan(LOAN_ID, 'ip_10a000000001', {
+        months: 3,
+        schedule: [
+          { no: 1, dueMonth: '2026-12', payment: 100, principal: 100, interest: 0, paid: true, paidAt: 'n', paidSource: 'loan_payment' },
+          { no: 2, dueMonth: '2027-01', payment: 100, principal: 100, interest: 0, paid: false, paidAt: null, paidSource: null },
+          { no: 3, dueMonth: '2027-02', payment: 100, principal: 100, interest: 0, paid: false, paidAt: null, paidSource: null }
+        ]
+      })]
+    });
+    const res = await call(handlers.plans, 'PUT', {
+      body: { planId: 'ip_10a000000001', patch: { itemName: 'x' }, monthlyPaymentOverride: 150 }
+    });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'plan has paid installments', installmentsPaid: 1 });
+  });
+
+  it('AC-LPO-07 (POST, E-LPO-5 documented): N=1 loan accepts an override as a no-op', async () => {
+    await seed({ cards: [makeLoan()] });
+    const res = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 300, months: 1, annualRate: 0 }, monthlyPaymentOverride: 9999 }
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.plan.schedule).toHaveLength(1);
+    expect(res.body.plan.schedule[0].payment).toBe(300);
+  });
+
   // --- keys / due dates / rows ----------------------------------------------------------------
 
   it('AC-LN-13 (fix1 §1): PATCH /api/monthly_expense with a 3-digit cci_ key on a loan is rejected, not marked paid', async () => {
