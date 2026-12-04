@@ -52,6 +52,51 @@ it('shows the server cap message rather than its internal error code', async () 
     .rejects.toThrow('เพิ่มรายการได้สูงสุด 100 รายการต่อบัตรต่อเดือน');
 });
 
+// BR-CC-044 / ADR-038 / I-4
+describe('creditCardAPI.createPlan / updatePlan — monthlyPaymentOverride (AC-LPO-14)', () => {
+  beforeEach(() => {
+    setActiveUserId('u001');
+    document.cookie = `ft_csrf=${CSRF_VALUE}`;
+  });
+  afterEach(() => {
+    document.cookie = 'ft_csrf=; Max-Age=0';
+    setActiveUserId(null);
+  });
+
+  it('createPlan with no options sends a body with no monthlyPaymentOverride key', async () => {
+    const fetchMock = mockFetchOnce();
+    await creditCardAPI.createPlan({ itemName: 'x' });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body).not.toHaveProperty('monthlyPaymentOverride');
+    expect(body.plan).toEqual({ itemName: 'x' });
+  });
+
+  it('createPlan with { monthlyPaymentOverride: 5000 } sends it at the top level, outside plan', async () => {
+    const fetchMock = mockFetchOnce();
+    await creditCardAPI.createPlan({ itemName: 'x' }, { monthlyPaymentOverride: 5000 });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.monthlyPaymentOverride).toBe(5000);
+    expect(body.plan).toEqual({ itemName: 'x' });
+  });
+
+  it('updatePlan with no options sends a body with no monthlyPaymentOverride key', async () => {
+    const fetchMock = mockFetchOnce();
+    await creditCardAPI.updatePlan('ip_1', { itemName: 'y' });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body).not.toHaveProperty('monthlyPaymentOverride');
+    expect(body).toEqual({ planId: 'ip_1', patch: { itemName: 'y' } });
+  });
+
+  it('updatePlan with { monthlyPaymentOverride: 5000 } sends it at the top level, outside patch', async () => {
+    const fetchMock = mockFetchOnce();
+    await creditCardAPI.updatePlan('ip_1', { itemName: 'y' }, { monthlyPaymentOverride: 5000 });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.monthlyPaymentOverride).toBe(5000);
+    expect(body.planId).toBe('ip_1');
+    expect(body.patch).toEqual({ itemName: 'y' });
+  });
+});
+
 beforeEach(() => {
   setActiveUserId('u001');
   setSessionInvalidHandler(null);

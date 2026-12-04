@@ -49,6 +49,7 @@ const schemas = {
     DELETE: { body }
   },
   'credit-cards/rate-revisions': { POST: { body } },
+  'credit-cards/loan-adjustments': { GET: { query }, POST: { body } },
   'credit-cards/revolving': {
     GET: { query },
     POST: { body },

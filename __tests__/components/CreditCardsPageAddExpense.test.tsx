@@ -120,8 +120,13 @@ describe('detail page (?card=c1)', () => {
     const item = { id: 'si_1', cardId: 'c1', month: '2026-10', purchaseDate: '2026-10-10', name: 'อาหาร', amount: 125 };
     jest.mocked(creditCardAPI.listSpendItems).mockResolvedValue({ items: [item], totals: { c1: 125 } } as never);
     jest.mocked(creditCardAPI.updateSpendItem).mockResolvedValue({ item: { ...item, name: 'อาหารเย็น' } } as never);
+    // AC-1.1/AC-1.2: freeze to a November 2026 date so the offset-1 fixture card's payable cycle
+    // (statementDay 25 / dueDay 10) shows 2026-10, matching the item's month — otherwise this test's
+    // coverage silently depends on today's real-world date (TD-L09 FR-1).
+    jest.useFakeTimers({ now: new Date('2026-11-05T09:00:00'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask'] });
     render(<CreditCardsPage />);
     await screen.findByText('อาหาร');
+    await waitFor(() => expect(document.querySelector('[data-month="2026-10"]')).not.toBeNull());
     const trigger = screen.getByRole('button', { name: 'ตัวเลือกของรายการ อาหาร' });
     await user.click(trigger);
     await user.click(screen.getByRole('menuitem', { name: 'แก้ไขรายการ' }));

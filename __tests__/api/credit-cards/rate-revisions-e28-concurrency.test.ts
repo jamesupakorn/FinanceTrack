@@ -1,13 +1,21 @@
 /** @jest-environment node */
 // loan-installments-td-cleanup D8 / I6 — E-28: a rate revision (POST /api/credit-cards/rate-revisions) and a
-// per-row paid toggle (PATCH /api/monthly_expense, cci_ key) on the same loan plan. Both write the user's single
-// credit_cards doc through updateUserCreditData, so two overlapping Mongo transactions conflict on it.
-// AC-TDC-32/33; spec §I6.1/§I6.2, E-TDC-16/17, R-TDC-7.
+// loan payment (POST /api/credit-cards/loan-adjustments, action 'payment') on the same loan plan. Both write
+// the user's single credit_cards doc through updateUserCreditData, so two overlapping Mongo transactions
+// conflict on it. AC-TDC-32/33; spec §I6.1/§I6.2, E-TDC-16/17, R-TDC-7.
+//
+// fix1 §2: this used to race a PATCH /api/monthly_expense per-row paid toggle against the revision. The old
+// toggle is now rejected outright for loans (fix1 §1) — loan payments only go through
+// POST /api/credit-cards/loan-adjustments (action 'payment') — so the race now exercises that endpoint instead.
+// The invariants being proved are unchanged: a loan payment and a rate revision still can't corrupt each
+// other's write under concurrency. Tag names are renamed 'PAYMENT'/'REVISION' (were 'PATCH'/'POST') to match
+// the new call shape; the loan-adjustments route gained its own rethrowIfTransientTransactionError call
+// (fix1 §2, mirroring rate-revisions.ts) so a real Mongo WriteConflict still retries instead of 500ing.
 //
 // Cases 1/2 (sequential) run in JSON and Mongo mode. Cases 3/4 (forced overlap) run in Mongo mode only.
 //
 // Harness (Opus-tier re-review R1-R3):
-// - R2: every request runs inside its own AsyncLocalStorage context ('PATCH' | 'POST'). A pass-through
+// - R2: every request runs inside its own AsyncLocalStorage context ('PAYMENT' | 'REVISION'). A pass-through
 //   wrapper around the REAL updateUserCreditData counts calls per request tag. A call outside any context
 //   throws, so a context leak fails loudly instead of being miscounted.
 // - R1: the request that must go first has its FIRST call held AFTER its write has landed in its still-open
@@ -17,7 +25,13 @@
 // - R3: one fresh module registry, both routes required from it, so both resolve to the mocked store and share
 //   one Mongo client.
 // Baseline (Opus review): each attempt of either request makes exactly 1 updateUserCreditData call, so a
-// count > 1 for a request means its transaction really retried. Cases 1/2 assert {PATCH:1, POST:1}.
+// count > 1 for a request means its transaction really retried. Cases 1/2 assert {PAYMENT:1, REVISION:1}.
+//
+// Payment amounts are chosen per case to match whatever installment K's scheduled payment actually is by the
+// time the payment call's *winning* attempt runs (an aborted/overlapping first attempt that sees stale data
+// and computes a different — harmless, never committed — prepayment plan is fine; only the final committed
+// state is asserted): SCHEDULED_PAYMENT_PRE for cases 1 and 3 (nothing has revised yet when payment lands),
+// SCHEDULED_PAYMENT_POST_REVISION for cases 2 and 4 (the revision has already committed by then).
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -26,11 +40,12 @@ import { createMocks } from 'node-mocks-http';
 import type { NextApiHandler } from 'next';
 import type { Db } from 'mongodb';
 import { MongoMemoryServer } from '../../helpers/mongoReplSet';
-import { buildInstallmentRowKey, buildSchedule } from '../../../src/shared/utils/creditCardUtils';
+import { buildSchedule, resolvePlanStatus } from '../../../src/shared/utils/creditCardUtils';
 import { reviseEffectiveScheduleTail } from '../../../src/shared/utils/creditCardAmortization';
+import { recordLoanPayment } from '../../../src/shared/utils/loanPaymentMath';
 
 type Mode = 'json' | 'mongo';
-type Tag = 'PATCH' | 'POST';
+type Tag = 'PAYMENT' | 'REVISION';
 type Row = Record<string, any>;
 type StoreModule = typeof import('../../../src/shared/utils/backend/creditCardStore');
 type ErrorsModule = typeof import('../../../src/shared/utils/backend/mongoTransactionErrors');
@@ -41,7 +56,7 @@ const USER_A = 'e28-user-a';
 const JSON_FILENAME = 'credit_cards.json';
 const AUDIT_JOURNAL = 'audit_journal.json';
 const SOURCE_REVISION = 'credit_card_rate_revisions';
-const SOURCE_EXPENSE = 'monthly_expense';
+const SOURCE_PAYMENT = 'credit_card_loan_adjustments';
 const STORE_PATH = '../../../src/shared/utils/backend/creditCardStore';
 const ERRORS_PATH = '../../../src/shared/utils/backend/mongoTransactionErrors';
 
@@ -108,34 +123,53 @@ function loanPlan(): Row {
 
 const PRE = loanPlan();
 const ROW_K_MONTH: string = PRE.schedule[K - 1].dueMonth;
-const TOGGLE_KEY = buildInstallmentRowKey(PLAN_ID, K);
 
-function markRowKPaid(plan: Row): Row {
-  const schedule = plan.schedule.map((row: Row) => (row.no === K
-    ? { ...row, paid: true, paidAt: 'volatile', paidSource: 'expense_table' }
-    : row));
-  return { ...plan, schedule };
+// Tail k…N re-amortized at NEW_RATE from the pre-state — shared by the expected post-revision plan shape
+// and by the scheduled amount row K settles at once the revision has committed.
+const REVISED_RESULT = reviseEffectiveScheduleTail(
+  { totalPrice: PRE.totalPrice, schedule: PRE.schedule },
+  { fromInstallmentNo: K, annualRate: NEW_RATE }
+);
+if (!REVISED_RESULT.ok) throw new Error(`fixture cannot be revised: ${REVISED_RESULT.reason}`);
+// Narrowed ok:true branch, captured once so it survives being read from functions declared below
+// (TS doesn't narrow a module-scope const's type across an unrelated closure's own scope).
+const REVISED = {
+  schedule: REVISED_RESULT.schedule,
+  monthlyPayment: REVISED_RESULT.monthlyPayment,
+  totalInterest: REVISED_RESULT.totalInterest,
+  totalPayable: REVISED_RESULT.totalPayable
+};
+
+const SCHEDULED_PAYMENT_PRE: number = PRE.schedule[K - 1].payment;
+const SCHEDULED_PAYMENT_POST_REVISION: number = REVISED.schedule[K - 1].payment;
+
+/**
+ * Applies the exact merge `handleUpdate` (loan-adjustments.ts) does after a successful `recordLoanPayment`:
+ * `{ ...existing, ...result.value, status: resolvePlanStatus(...), updatedAt }`. Reusing the real math function
+ * (rather than hand-computing schedule/loanPaymentEvents/monthlyPayment/totalInterest/totalPayable/payoffAmount)
+ * keeps the fixture honest without duplicating its arithmetic.
+ */
+function applyRecordedPayment(plan: Row, amount: number, eventId: string, recordedAt: string): Row {
+  const result = recordLoanPayment(plan, K, amount, eventId, recordedAt);
+  if (!result.ok) throw new Error(`fixture cannot record payment: ${result.reason}`);
+  const merged = { ...plan, ...result.value, updatedAt: recordedAt };
+  return { ...merged, status: resolvePlanStatus({ ...plan, schedule: result.value.schedule }) };
 }
 
-/** Case 1 outcome: row k paid by the toggle, no revision, every other row unchanged. */
-function expectedToggleFirst(): Row {
-  return markRowKPaid(PRE);
+/** Case 1 outcome: row k paid by the payment, no revision, every other row unchanged. */
+function expectedPaymentFirst(): Row {
+  return applyRecordedPayment(PRE, SCHEDULED_PAYMENT_PRE, 'volatile', 'volatile');
 }
 
-/** Case 2 outcome: tail k…N from reviseEffectiveScheduleTail of the pre-state, then row k paid. */
+/** Case 2 outcome: tail k…N from REVISED, then row k paid at the revised scheduled amount. */
 function expectedRevisionFirst(): Row {
-  const revised = reviseEffectiveScheduleTail(
-    { totalPrice: PRE.totalPrice, schedule: PRE.schedule },
-    { fromInstallmentNo: K, annualRate: NEW_RATE }
-  );
-  if (!revised.ok) throw new Error(`fixture cannot be revised: ${revised.reason}`);
-  return markRowKPaid({
+  const revisedPlan: Row = {
     ...PRE,
     annualRate: NEW_RATE,
-    schedule: revised.schedule,
-    monthlyPayment: revised.monthlyPayment,
-    totalInterest: revised.totalInterest,
-    totalPayable: revised.totalPayable,
+    schedule: REVISED.schedule,
+    monthlyPayment: REVISED.monthlyPayment,
+    totalInterest: REVISED.totalInterest,
+    totalPayable: REVISED.totalPayable,
     rateRevisions: [{
       id: 'volatile',
       effectiveMonth: ROW_K_MONTH,
@@ -144,10 +178,11 @@ function expectedRevisionFirst(): Row {
       newRate: NEW_RATE,
       revisedAt: 'volatile'
     }]
-  });
+  };
+  return applyRecordedPayment(revisedPlan, SCHEDULED_PAYMENT_POST_REVISION, 'volatile', 'volatile');
 }
 
-/** Ignore updatedAt / paidAt / revisedAt / revision id values (invariant (a)); keep whether they are set. */
+/** Ignore updatedAt / paidAt / revisedAt / recordedAt / id values (invariant (a)); keep whether they are set. */
 function normalise(plan: Row): Row {
   const { updatedAt: _updatedAt, ...rest } = plan;
   const out: Row = {
@@ -156,6 +191,9 @@ function normalise(plan: Row): Row {
   };
   if (Array.isArray(rest.rateRevisions)) {
     out.rateRevisions = rest.rateRevisions.map((r: Row) => ({ ...r, id: 'volatile', revisedAt: 'volatile' }));
+  }
+  if (Array.isArray(rest.loanPaymentEvents)) {
+    out.loanPaymentEvents = rest.loanPaymentEvents.map((e: Row) => ({ ...e, id: 'volatile', recordedAt: 'volatile' }));
   }
   return out;
 }
@@ -178,8 +216,8 @@ const probe: {
   releaseHold: () => void;
   released: Promise<void>;
 } = {
-  callsByTag: { PATCH: 0, POST: 0 },
-  transientRejectionsByTag: { PATCH: 0, POST: 0 },
+  callsByTag: { PAYMENT: 0, REVISION: 0 },
+  transientRejectionsByTag: { PAYMENT: 0, REVISION: 0 },
   contextLeak: false,
   holdTag: null,
   safetyTimeoutFired: { parked: false, release: false },
@@ -191,8 +229,8 @@ const probe: {
 };
 
 function resetProbe() {
-  probe.callsByTag = { PATCH: 0, POST: 0 };
-  probe.transientRejectionsByTag = { PATCH: 0, POST: 0 };
+  probe.callsByTag = { PAYMENT: 0, REVISION: 0 };
+  probe.transientRejectionsByTag = { PAYMENT: 0, REVISION: 0 };
   probe.contextLeak = false;
   probe.holdTag = null;
   probe.safetyTimeoutFired = { parked: false, release: false };
@@ -252,10 +290,10 @@ function countingUpdateUserCreditData(actual: StoreModule, errors: ErrorsModule)
 
 // --- suites ----------------------------------------------------------------------------------------
 
-describe.each<Mode>(['json', 'mongo'])('E-28 rate revision vs paid toggle — %s mode', (mode) => {
+describe.each<Mode>(['json', 'mongo'])('E-28 rate revision vs loan payment — %s mode', (mode) => {
   const state: {
     revisionHandler?: NextApiHandler;
-    expenseHandler?: NextApiHandler;
+    loanAdjustmentsHandler?: NextApiHandler;
     sessionCookie?: any;
     audited?: any;
     db?: Db;
@@ -285,7 +323,7 @@ describe.each<Mode>(['json', 'mongo'])('E-28 rate revision vs paid toggle — %s
       return { ...actual, updateUserCreditData: countingUpdateUserCreditData(actual, errors) };
     });
     state.revisionHandler = require('../../../pages/api/credit-cards/rate-revisions').default;
-    state.expenseHandler = require('../../../pages/api/monthly_expense').default;
+    state.loanAdjustmentsHandler = require('../../../pages/api/credit-cards/loan-adjustments').default;
     state.sessionCookie = require('../../../src/shared/utils/backend/sessionCookie');
     state.audited = require('../../../lib/auditedMutation');
     if (mode === 'mongo') {
@@ -347,11 +385,11 @@ describe.each<Mode>(['json', 'mongo'])('E-28 rate revision vs paid toggle — %s
     return events.map(e => String(e.source)).sort();
   }
 
-  async function call(handler: NextApiHandler, method: 'POST' | 'PATCH', body: Row): Promise<Response> {
+  async function call(handler: NextApiHandler, body: Row): Promise<Response> {
     const { signSession, createSessionId, signCsrfToken, SESSION_COOKIE_NAME } = state.sessionCookie;
     const sid = createSessionId();
     const { req, res } = createMocks({
-      method,
+      method: 'POST',
       body,
       cookies: { [SESSION_COOKIE_NAME]: signSession(USER_A, sid) },
       headers: { 'x-csrf-token': signCsrfToken(sid) }
@@ -361,13 +399,18 @@ describe.each<Mode>(['json', 'mongo'])('E-28 rate revision vs paid toggle — %s
     return { status: res._getStatusCode(), body: raw ? JSON.parse(raw) : null };
   }
 
-  const togglePatch = () => asRequest('PATCH', () =>
-    call(state.expenseHandler!, 'PATCH', { month: ROW_K_MONTH, key: TOGGLE_KEY, paid: true }));
-  const revisionPost = () => asRequest('POST', () =>
-    call(state.revisionHandler!, 'POST', { planId: PLAN_ID, effectiveMonth: ROW_K_MONTH, annualRate: NEW_RATE }));
+  const paymentCall = (amount: number) => asRequest('PAYMENT', () =>
+    call(state.loanAdjustmentsHandler!, { action: 'payment', planId: PLAN_ID, installmentNo: K, amount }));
+  const revisionPost = () => asRequest('REVISION', () =>
+    call(state.revisionHandler!, { planId: PLAN_ID, effectiveMonth: ROW_K_MONTH, annualRate: NEW_RATE }));
 
-  const TOGGLE_OK = { status: 200, body: { success: true, paid: true, initialized: false } };
   const REVISION_CONFLICT = { status: 409, body: { error: 'tail has paid installments' } };
+
+  function expectPaymentOk(res: Response) {
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.plan.schedule[K - 1]).toMatchObject({ no: K, paid: true });
+  }
 
   function expectNoProbeFailures() {
     expect(probe.contextLeak).toBe(false);
@@ -375,47 +418,47 @@ describe.each<Mode>(['json', 'mongo'])('E-28 rate revision vs paid toggle — %s
   }
 
   /** Invariant (b): no lost update for whichever request answered 200. */
-  async function expectNoLostUpdate(patchRes: Response, postRes: Response) {
+  async function expectNoLostUpdate(paymentRes: Response, revisionRes: Response) {
     const stored = await storedPlan();
-    if (patchRes.status === 200) {
-      expect(stored.schedule[K - 1]).toMatchObject({ paid: true, paidSource: 'expense_table' });
+    if (paymentRes.status === 200) {
+      expect(stored.schedule[K - 1]).toMatchObject({ paid: true, paidSource: 'loan_payment' });
       expect(typeof stored.schedule[K - 1].paidAt).toBe('string');
     }
-    if (postRes.status === 200) {
+    if (revisionRes.status === 200) {
       expect(stored.rateRevisions).toEqual([expect.objectContaining({ fromInstallmentNo: K, newRate: NEW_RATE })]);
     }
   }
 
   // --- sequential (JSON + Mongo) ---------------------------------------------------------------------
 
-  it('case 1 — toggle first: PATCH 200, then POST 409; row k paid, rateRevisions unchanged, other rows unchanged', async () => {
-    const patchRes = await togglePatch();
-    const postRes = await revisionPost();
+  it('case 1 — payment first: payment 200, then revision 409; row k paid, rateRevisions unchanged, other rows unchanged', async () => {
+    const paymentRes = await paymentCall(SCHEDULED_PAYMENT_PRE);
+    const revisionRes = await revisionPost();
 
-    expect(patchRes).toEqual(TOGGLE_OK);
-    expect(postRes).toEqual(REVISION_CONFLICT);
+    expectPaymentOk(paymentRes);
+    expect(revisionRes).toEqual(REVISION_CONFLICT);
     // Baseline proof: exactly one store call per request attempt, no retries when nothing overlaps.
-    expect(probe.callsByTag).toEqual({ PATCH: 1, POST: 1 });
-    expect(probe.transientRejectionsByTag).toEqual({ PATCH: 0, POST: 0 });
+    expect(probe.callsByTag).toEqual({ PAYMENT: 1, REVISION: 1 });
+    expect(probe.transientRejectionsByTag).toEqual({ PAYMENT: 0, REVISION: 0 });
     expect(probe.contextLeak).toBe(false);
 
     const stored = await storedPlan();
     expect(stored.rateRevisions).toBeUndefined();
     expect(stored.schedule.filter((_: Row, i: number) => i !== K - 1)).toEqual(PRE.schedule.filter((_: Row, i: number) => i !== K - 1));
-    expect(normalise(stored)).toEqual(normalise(expectedToggleFirst()));
-    await expectNoLostUpdate(patchRes, postRes);
-    expect(await auditSources()).toEqual([SOURCE_EXPENSE]);
+    expect(normalise(stored)).toEqual(normalise(expectedPaymentFirst()));
+    await expectNoLostUpdate(paymentRes, revisionRes);
+    expect(await auditSources()).toEqual([SOURCE_PAYMENT]);
   });
 
-  it('case 2 — revision first: POST 200, then PATCH 200; tail k…N revised, row k paid with paidAt', async () => {
-    const postRes = await revisionPost();
-    const patchRes = await togglePatch();
+  it('case 2 — revision first: revision 200, then payment 200; tail k…N revised, row k paid with paidAt', async () => {
+    const revisionRes = await revisionPost();
+    const paymentRes = await paymentCall(SCHEDULED_PAYMENT_POST_REVISION);
 
-    expect(postRes.status).toBe(200);
-    expect(postRes.body.success).toBe(true);
-    expect(patchRes).toEqual(TOGGLE_OK);
-    expect(probe.callsByTag).toEqual({ PATCH: 1, POST: 1 });
-    expect(probe.transientRejectionsByTag).toEqual({ PATCH: 0, POST: 0 });
+    expect(revisionRes.status).toBe(200);
+    expect(revisionRes.body.success).toBe(true);
+    expectPaymentOk(paymentRes);
+    expect(probe.callsByTag).toEqual({ PAYMENT: 1, REVISION: 1 });
+    expect(probe.transientRejectionsByTag).toEqual({ PAYMENT: 0, REVISION: 0 });
     expect(probe.contextLeak).toBe(false);
 
     const stored = await storedPlan();
@@ -423,61 +466,61 @@ describe.each<Mode>(['json', 'mongo'])('E-28 rate revision vs paid toggle — %s
     expect(stored.schedule.slice(0, K - 1)).toEqual(PRE.schedule.slice(0, K - 1));
     const expected = expectedRevisionFirst();
     expect(stored.schedule.slice(K)).toEqual(expected.schedule.slice(K));
-    expect(stored.schedule[K - 1]).toMatchObject({ paid: true, paidSource: 'expense_table' });
+    expect(stored.schedule[K - 1]).toMatchObject({ paid: true, paidSource: 'loan_payment' });
     expect(typeof stored.schedule[K - 1].paidAt).toBe('string');
     expect(normalise(stored)).toEqual(normalise(expected));
-    await expectNoLostUpdate(patchRes, postRes);
-    expect(await auditSources()).toEqual([SOURCE_REVISION, SOURCE_EXPENSE].sort());
+    await expectNoLostUpdate(paymentRes, revisionRes);
+    expect(await auditSources()).toEqual([SOURCE_REVISION, SOURCE_PAYMENT].sort());
   });
 
   // --- forced overlap (Mongo only) -------------------------------------------------------------------
 
   if (mode === 'mongo') {
-    it('case 3 — overlap, toggle holds first: PATCH 200, POST retries and gets 409 (never 500)', async () => {
-      probe.holdTag = 'PATCH';
-      const patchP = togglePatch();
+    it('case 3 — overlap, payment holds first: payment 200, revision retries and gets 409 (never 500)', async () => {
+      probe.holdTag = 'PAYMENT';
+      const paymentP = paymentCall(SCHEDULED_PAYMENT_PRE);
       await withSafetyTimeout(probe.parked, 'parked', true);
-      const postP = revisionPost();
-      const [patchRes, postRes] = await Promise.all([patchP, postP]);
+      const revisionP = revisionPost();
+      const [paymentRes, revisionRes] = await Promise.all([paymentP, revisionP]);
 
       expectNoProbeFailures();
-      expect(patchRes).toEqual(TOGGLE_OK);
-      expect(postRes).toEqual(REVISION_CONFLICT);
+      expectPaymentOk(paymentRes);
+      expect(revisionRes).toEqual(REVISION_CONFLICT);
       // Winner never retried; loser conflicted at least once and re-ran (E-TDC-17: possibly more than once).
-      expect(probe.callsByTag.PATCH).toBe(1);
-      expect(probe.callsByTag.POST).toBeGreaterThanOrEqual(2);
-      expect(probe.transientRejectionsByTag.POST).toBeGreaterThanOrEqual(1);
-      expect(probe.transientRejectionsByTag.PATCH).toBe(0);
+      expect(probe.callsByTag.PAYMENT).toBe(1);
+      expect(probe.callsByTag.REVISION).toBeGreaterThanOrEqual(2);
+      expect(probe.transientRejectionsByTag.REVISION).toBeGreaterThanOrEqual(1);
+      expect(probe.transientRejectionsByTag.PAYMENT).toBe(0);
       // Only the winner reached the audit write, under its own context.
-      expect(probe.auditWriteTags).toEqual(['PATCH']);
+      expect(probe.auditWriteTags).toEqual(['PAYMENT']);
 
-      expect(normalise(await storedPlan())).toEqual(normalise(expectedToggleFirst())); // (a)
-      await expectNoLostUpdate(patchRes, postRes); // (b)
-      expect(await auditSources()).toEqual([SOURCE_EXPENSE]); // (c)
+      expect(normalise(await storedPlan())).toEqual(normalise(expectedPaymentFirst())); // (a)
+      await expectNoLostUpdate(paymentRes, revisionRes); // (b)
+      expect(await auditSources()).toEqual([SOURCE_PAYMENT]); // (c)
     }, RACE_TEST_TIMEOUT_MS);
 
-    it('case 4 — overlap, revision holds first: POST 200, PATCH retries and gets 200 (never 500)', async () => {
-      probe.holdTag = 'POST';
-      const postP = revisionPost();
+    it('case 4 — overlap, revision holds first: revision 200, payment retries and gets 200 (never 500)', async () => {
+      probe.holdTag = 'REVISION';
+      const revisionP = revisionPost();
       await withSafetyTimeout(probe.parked, 'parked', true);
-      const patchP = togglePatch();
-      const [postRes, patchRes] = await Promise.all([postP, patchP]);
+      const paymentP = paymentCall(SCHEDULED_PAYMENT_POST_REVISION);
+      const [revisionRes, paymentRes] = await Promise.all([revisionP, paymentP]);
 
       expectNoProbeFailures();
-      expect(postRes.status).toBe(200);
-      expect(postRes.body.success).toBe(true);
-      expect(patchRes).toEqual(TOGGLE_OK);
-      expect(probe.callsByTag.POST).toBe(1);
-      expect(probe.callsByTag.PATCH).toBeGreaterThanOrEqual(2);
-      expect(probe.transientRejectionsByTag.PATCH).toBeGreaterThanOrEqual(1);
-      expect(probe.transientRejectionsByTag.POST).toBe(0);
+      expect(revisionRes.status).toBe(200);
+      expect(revisionRes.body.success).toBe(true);
+      expectPaymentOk(paymentRes);
+      expect(probe.callsByTag.REVISION).toBe(1);
+      expect(probe.callsByTag.PAYMENT).toBeGreaterThanOrEqual(2);
+      expect(probe.transientRejectionsByTag.PAYMENT).toBeGreaterThanOrEqual(1);
+      expect(probe.transientRejectionsByTag.REVISION).toBe(0);
       // ALS sanity: the loser's successful RETRY attempt (a later withTransaction callback run) still carries
       // its own tag, and commits after the winner.
-      expect(probe.auditWriteTags).toEqual(['POST', 'PATCH']);
+      expect(probe.auditWriteTags).toEqual(['REVISION', 'PAYMENT']);
 
       expect(normalise(await storedPlan())).toEqual(normalise(expectedRevisionFirst())); // (a)
-      await expectNoLostUpdate(patchRes, postRes); // (b)
-      expect(await auditSources()).toEqual([SOURCE_REVISION, SOURCE_EXPENSE].sort()); // (c)
+      await expectNoLostUpdate(paymentRes, revisionRes); // (b)
+      expect(await auditSources()).toEqual([SOURCE_REVISION, SOURCE_PAYMENT].sort()); // (c)
     }, RACE_TEST_TIMEOUT_MS);
   }
 });

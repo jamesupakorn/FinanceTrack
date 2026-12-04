@@ -1,4 +1,4 @@
-// Loan slice S3 — /credits orchestration: I-5 (loan create → plan step 2), the P0-1 back round trip
+// Loan slice S3 — /credits orchestration: atomic loan + schedule creation, the P0-1 back round trip
 // (step 2 → edit step 1 → step 2 on save AND on cancel, no extra toast, AC-LN-S3-03), the BACK-face
 // "+ เพิ่มตารางผ่อน" entry (P1-1), the E-23 only-loans add-expense guard and the loan delete-blocked toast.
 // CreditCardForm / InstallmentPlanForm are stubbed to expose exactly the props the page drives.
@@ -26,15 +26,58 @@ jest.mock('../../src/frontend/components/Layout', () => ({
 jest.mock('../../src/frontend/components/BackdatedInstallmentsDialog', () => ({ BackdatedPaidFailureDialog: () => null }));
 jest.mock('../../src/frontend/components/CreditCardForm', () => ({
   __esModule: true,
-  default: ({ open, card, onSubmit, onClose }: {
+  default: ({ open, card, onSubmit, onClose, onCardTypeChange, initialDraft }: {
     open: boolean;
     card?: { id: string } | null;
     onSubmit?: (payload: Record<string, unknown>) => void;
     onClose?: () => void;
+    initialDraft?: { name?: string; creditLimit?: string };
+    onCardTypeChange?: (type: 'home_loan', snapshot: {
+      identity: { name: string; bankIssuer: string; bankName: string; bankAccountId: string; last4: string; color: string; dueDay: number };
+      own: Record<string, unknown>;
+    }) => void;
   }) => (open ? (
-    <div data-testid="card-form" data-card-id={card?.id ?? ''}>
-      <button type="button" onClick={() => onSubmit?.(card ? { id: card.id, name: 'ชื่อใหม่' } : { name: 'บ้าน', cardType: 'home_loan', creditLimit: 0 })}>submit-card</button>
+    <div data-testid="card-form" data-card-id={card?.id ?? ''} data-name={initialDraft?.name ?? ''} data-credit-limit={initialDraft?.creditLimit ?? ''}>
+      <button type="button" onClick={() => onCardTypeChange?.('home_loan', {
+        identity: { name: 'KTC typed', bankIssuer: 'other', bankName: '', bankAccountId: '', last4: '', color: '', dueDay: 31 },
+        own: { name: 'KTC typed', creditLimit: '50,000', annualRate: '', cardType: 'credit_card' }
+      })}>switch-to-loan</button>
+      <button type="button" onClick={onClose}>close-card</button>
+      <button type="button" onClick={() => onSubmit?.(card ? { id: card.id, name: 'ชื่อใหม่' } : {
+        name: 'บ้าน', cardType: 'home_loan', creditLimit: 0,
+        loanPlan: { itemName: 'สัญญาบ้าน', totalPrice: 1000000, months: 12, startMonth: '2027-01', purchaseDate: '2026-12-01', annualRate: 5.5 },
+        paidInstallmentNos: []
+      })}>submit-card</button>
       <button type="button" onClick={() => onSubmit?.({ name: 'KTC', cardType: 'credit_card' })}>submit-credit-card</button>
+    </div>
+  ) : null)
+}));
+jest.mock('../../src/frontend/components/LoanForm', () => ({
+  __esModule: true,
+  default: ({ open, card, plan, onSubmit, onClose, onInstallmentEdited, onCardTypeChange, initialDraft }: {
+    open: boolean;
+    card?: { id: string } | null;
+    plan?: { id: string } | null;
+    onSubmit?: (payload: Record<string, unknown>) => void;
+    onClose?: () => void;
+    onInstallmentEdited?: (plan: unknown) => void | Promise<void>;
+    onCardTypeChange?: (type: 'credit_card', snapshot: {
+      identity: { name: string; bankIssuer: string; bankName: string; bankAccountId: string; last4: string; color: string; dueDay: number };
+      own: Record<string, unknown>;
+    }) => void;
+    initialDraft?: { name?: string; creditLimit?: string };
+  }) => (open ? (
+    <div data-testid="loan-form" data-card-id={card?.id ?? ''} data-plan-id={plan?.id ?? ''} data-name={initialDraft?.name ?? ''} data-credit-limit={initialDraft?.creditLimit ?? ''}>
+      <button type="button" onClick={() => onSubmit?.(card ? { id: card.id, name: 'ชื่อใหม่' } : {
+        name: 'บ้าน', cardType: 'home_loan', creditLimit: 0,
+        loanPlan: { itemName: 'สัญญาบ้าน', totalPrice: 1000000, months: 12, startMonth: '2027-01', purchaseDate: '2026-12-01', annualRate: 5.5 },
+        paidInstallmentNos: []
+      })}>{card ? 'submit-card' : 'submit-loan'}</button>
+      <button type="button" onClick={() => onCardTypeChange?.('credit_card', {
+        identity: { name: 'Loan latest', bankIssuer: 'other', bankName: '', bankAccountId: '', last4: '', color: '', dueDay: 31 },
+        own: { name: 'Loan latest', creditLimit: '50,000', annualRate: 16, minPaymentPercent: 10, statementDay: 'EOM' }
+      })}>switch-to-credit</button>
+      <button type="button" onClick={() => onInstallmentEdited?.({ id: plan?.id, itemName: 'สัญญาบ้าน' })}>save-inline</button>
       <button type="button" onClick={onClose}>close-card</button>
     </div>
   ) : null)
@@ -115,24 +158,39 @@ test('header button reads เพิ่มบัตร / สินเชื่อ
   expect(await screen.findByRole('button', { name: 'เพิ่มบัตร / สินเชื่อ' })).toBeInTheDocument();
 });
 
-test('I-5: creating a loan closes step 1 and opens step 2 locked to the new card with one toast', async () => {
+test('I-2: switching forms carries the latest shared identity and credit-only draft both ways', async () => {
+  await renderWith([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'เพิ่มบัตร / สินเชื่อ' }));
+  fireEvent.click(screen.getByRole('button', { name: 'switch-to-loan' }));
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-name', 'KTC typed');
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-credit-limit', '50,000');
+
+  fireEvent.click(screen.getByRole('button', { name: 'switch-to-credit' }));
+  expect(screen.getByTestId('card-form')).toHaveAttribute('data-name', 'Loan latest');
+  expect(screen.getByTestId('card-form')).toHaveAttribute('data-credit-limit', '50,000');
+});
+
+test('I-5: creating a loan and its schedule uses one save and no separate plan step', async () => {
   await renderWith([creditCard]);
-  jest.mocked(creditCardAPI.saveCard).mockResolvedValue({ success: true, card: loanCard } as never);
+  jest.mocked(creditCardAPI.saveCard).mockResolvedValue({
+    success: true,
+    card: loanCard,
+    plan: { id: 'ip_loan_new', schedule: [] }
+  } as never);
   jest.mocked(creditCardAPI.getCards).mockResolvedValue({ cards: [creditCard, loanCard], totals: null } as never);
   fireEvent.click(await screen.findByRole('button', { name: 'เพิ่มบัตร / สินเชื่อ' }));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-card' })); });
+  fireEvent.click(screen.getByRole('button', { name: 'switch-to-loan' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-loan' })); });
 
   expect(screen.queryByTestId('card-form')).toBeNull();
-  const planForm = await screen.findByTestId('plan-form');
-  expect(planForm).toHaveAttribute('data-locked', 'cc_loan_new');
-  expect(within(planForm).getByTestId('plan-form-card')).toHaveTextContent('บ้าน');
-  expect(showToast).toHaveBeenCalledTimes(1);
-  expect(showToast).toHaveBeenCalledWith('บันทึกสินเชื่อแล้ว · กรอกตารางผ่อนต่อ');
-
-  // cancel step 2: the loan stays, no second toast (D-S3-1)
-  fireEvent.click(screen.getByRole('button', { name: 'close-plan' }));
+  expect(screen.queryByTestId('loan-form')).toBeNull();
   expect(screen.queryByTestId('plan-form')).toBeNull();
+  expect(creditCardAPI.saveCard).toHaveBeenCalledWith(expect.objectContaining({
+    loanPlan: expect.objectContaining({ itemName: 'สัญญาบ้าน', totalPrice: 1000000 }),
+    paidInstallmentNos: []
+  }));
   expect(showToast).toHaveBeenCalledTimes(1);
+  expect(showToast).toHaveBeenCalledWith('บันทึกสินเชื่อและตารางผ่อนแล้ว');
 });
 
 test('creating a credit card keeps today\'s behaviour (close + เพิ่มบัตรแล้ว, no plan step)', async () => {
@@ -150,13 +208,14 @@ test('P0-1: step 2 → back opens an EDIT of the same card; save returns to step
   jest.mocked(creditCardAPI.saveCard).mockResolvedValue({ success: true, card: loanCard } as never);
   jest.mocked(creditCardAPI.getCards).mockResolvedValue({ cards: [creditCard, loanCard], totals: null } as never);
   fireEvent.click(await screen.findByRole('button', { name: 'เพิ่มบัตร / สินเชื่อ' }));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-card' })); });
+  fireEvent.click(screen.getByRole('button', { name: 'switch-to-loan' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-loan' })); });
   await screen.findByTestId('plan-form');
   jest.mocked(showToast).mockClear();
 
   fireEvent.click(screen.getByRole('button', { name: 'กลับไปแก้ไขข้อมูลบัตร' }));
   expect(screen.queryByTestId('plan-form')).toBeNull();
-  expect(screen.getByTestId('card-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
 
   const renamed = { ...loanCard, name: 'ชื่อใหม่' };
   jest.mocked(creditCardAPI.saveCard).mockResolvedValue({ success: true, card: renamed } as never);
@@ -164,7 +223,7 @@ test('P0-1: step 2 → back opens an EDIT of the same card; save returns to step
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-card' })); });
 
   expect(creditCardAPI.saveCard).toHaveBeenLastCalledWith({ id: 'cc_loan_new', name: 'ชื่อใหม่' });
-  expect(screen.queryByTestId('card-form')).toBeNull();
+  expect(screen.queryByTestId('loan-form')).toBeNull();
   const planForm = screen.getByTestId('plan-form');
   expect(planForm).toHaveAttribute('data-locked', 'cc_loan_new');
   expect(within(planForm).getByTestId('plan-form-card')).toHaveTextContent('ชื่อใหม่');
@@ -176,9 +235,9 @@ test('P0-1 / E-29: cancelling the reopened edit also returns to step 2 of the sa
   fireEvent.click(await screen.findByRole('button', { name: '+ เพิ่มตารางผ่อน', hidden: true }));
   expect(screen.getByTestId('plan-form')).toHaveAttribute('data-locked', 'cc_loan_new');
   fireEvent.click(screen.getByRole('button', { name: 'กลับไปแก้ไขข้อมูลบัตร' }));
-  expect(screen.getByTestId('card-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
   fireEvent.click(screen.getByRole('button', { name: 'close-card' }));
-  expect(screen.queryByTestId('card-form')).toBeNull();
+  expect(screen.queryByTestId('loan-form')).toBeNull();
   expect(screen.getByTestId('plan-form')).toHaveAttribute('data-locked', 'cc_loan_new');
   expect(showToast).not.toHaveBeenCalled();
   expect(creditCardAPI.saveCard).not.toHaveBeenCalled();
@@ -287,4 +346,40 @@ test('D7: closing the rate dialog without saving neither toasts nor refetches', 
   expect(screen.queryByTestId('rate-revision-dialog')).toBeNull();
   expect(showToast).not.toHaveBeenCalled();
   expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBe(plansCallsBefore);
+});
+
+test('AC-LFS-07: editing a loan opens LoanForm with its live installment schedule', async () => {
+  mockQuery = { card: 'cc_loan_1' };
+  jest.mocked(creditCardAPI.getPlans).mockResolvedValue({ plans: [loanPlanBefore] } as never);
+  await renderWith([detailLoanCard]);
+
+  fireEvent.click(await screen.findByRole('button', { name: /ตัวเลือกของบัตร บ้าน/, hidden: true }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'แก้ไขสินเชื่อ', hidden: true }));
+
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-card-id', 'cc_loan_1');
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-plan-id', 'ip_loan_1');
+  expect(screen.queryByTestId('card-form')).toBeNull();
+});
+
+test('AC-LFS-07: editing a credit card continues to open CreditCardForm', async () => {
+  await renderWith([creditCard]);
+  fireEvent.click(await screen.findByRole('button', { name: /ตัวเลือกของบัตร KTC/, hidden: true }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'แก้ไขบัตร', hidden: true }));
+  expect(screen.getByTestId('card-form')).toHaveAttribute('data-card-id', 'cc_card_1');
+  expect(screen.queryByTestId('loan-form')).toBeNull();
+});
+
+test('inline schedule save refetches authoritative plans, toasts, and keeps LoanForm open', async () => {
+  mockQuery = { card: 'cc_loan_1' };
+  jest.mocked(creditCardAPI.getPlans).mockResolvedValue({ plans: [loanPlanBefore] } as never);
+  await renderWith([detailLoanCard]);
+  fireEvent.click(await screen.findByRole('button', { name: /ตัวเลือกของบัตร บ้าน/, hidden: true }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'แก้ไขสินเชื่อ', hidden: true }));
+
+  const callsBefore = jest.mocked(creditCardAPI.getPlans).mock.calls.length;
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'save-inline' })); });
+
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-plan-id', 'ip_loan_1');
+  expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBeGreaterThan(callsBefore);
+  expect(showToast).toHaveBeenCalledWith('ปรับค่างวดและตารางผ่อนแล้ว');
 });

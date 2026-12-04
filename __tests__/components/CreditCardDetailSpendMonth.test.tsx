@@ -2,7 +2,7 @@
 // default month. After the detail redesign the default month is the PAYABLE cycle (OQ-4), read from the switcher label.
 // Covers AC-CD6, AC-CD30, AC-CD31, AC-CD32 plus the null-then-card default-month and monthTouched-reset amendments.
 import { useEffect } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, type waitFor } from '@testing-library/react';
 import CreditCardDetail from '../../src/frontend/components/CreditCardDetail';
 import { getCurrentMonthKey, getPayableCycleMonth } from '../../src/shared/utils/creditCardUtils';
 
@@ -145,6 +145,60 @@ describe('AC-CD31 add-flow month (DD-7), EOM/10 card at 2026-11-05', () => {
     opener.focus();
     rerender(<CreditCardDetail card={eomCard} plans={[]} spendRefreshKey={1} spendSavedMonth={shownMonth()} spendSavedItemId="new" />);
     expect(document.activeElement).toBe(opener);
+  });
+
+  // AC-2.6: unlike every other test in this file, this one needs the *real* CreditSpendItems (so
+  // #spend-items-title actually exists and can take focus) instead of the file-level `() => null` mock above.
+  // Scoped unmock via a full module-registry reset + jest.doMock (precedent: WorkspaceShellMonths.test.tsx:211-236,
+  // which resets modules rather than using jest.isolateModules so the freshly required React/ReactDOM/component
+  // tree is mutually consistent — mixing a fresh component tree with this file's outer `useEffect` import, as a
+  // scoped jest.isolateModules sandbox would, trips React's "invalid hook call" singleton check). The file's
+  // module-level mock and every other test are untouched.
+  it('AC-2.6 a different-month save remount focuses the new month\'s heading, not document.body', async () => {
+    jest.resetModules();
+    /* eslint-disable @typescript-eslint/no-require-imports */
+    jest.doMock('../../src/frontend/components/CreditSpendItems', () => jest.requireActual('../../src/frontend/components/CreditSpendItems'));
+    jest.doMock('../../src/shared/utils/frontend/apiUtils', () => ({
+      ...jest.requireActual('../../src/shared/utils/frontend/apiUtils'),
+      creditCardAPI: { listSpendItems: jest.fn(() => new Promise(() => undefined)), deleteSpendItem: jest.fn() }
+    }));
+    jest.doMock('../../src/shared/utils/frontend/useRevolvingCycle', () => {
+      const actual = jest.requireActual('../../src/shared/utils/frontend/useRevolvingCycle');
+      const React = jest.requireActual('react');
+      return {
+        ...actual,
+        useRevolvingCycle: (options: unknown) => {
+          hookSpy(options);
+          const { card: hookCard, month } = options as { card?: { id: string } | null; month: string };
+          React.useEffect(() => { if (hookCard) committedSpy(month); }, [hookCard?.id, month]);
+          return {
+            status: 'ready', currentCycle: actual.EMPTY_CYCLE, previousMonthCycle: null, history: [], truncated: false,
+            cardTotal: null, cashbackDraft: '', busy: false,
+            changeCashbackDraft: jest.fn(), focusCashback: jest.fn(), blurCashback: jest.fn(),
+            payFull: jest.fn(), payMinimum: jest.fn(), undoPayment: jest.fn(), retry: jest.fn()
+          };
+        }
+      };
+    });
+    const rtl = require('@testing-library/react/pure');
+    const freshRender: typeof render = rtl.render;
+    const freshScreen: typeof screen = rtl.screen;
+    const freshWaitFor: typeof waitFor = rtl.waitFor;
+    const FreshCreditCardDetail: typeof CreditCardDetail = require('../../src/frontend/components/CreditCardDetail').default;
+    /* eslint-enable @typescript-eslint/no-require-imports */
+    try {
+      const { rerender } = freshRender(<FreshCreditCardDetail card={eomCard} plans={[]} spendRefreshKey={0} />);
+      const shown = shownMonth() as string;
+      const otherMonth = shown === '2026-10' ? '2026-09' : '2026-10';
+      rerender(<FreshCreditCardDetail card={eomCard} plans={[]} spendRefreshKey={1} spendSavedMonth={otherMonth} spendSavedItemId="si_x" />);
+      await freshWaitFor(() => expect(freshScreen.getByRole('heading', { name: new RegExp(`รายการไม่ผ่อน`) })).toHaveFocus());
+      expect(document.activeElement).not.toBe(document.body);
+    } finally {
+      // this test's render tree comes from a module registry reset above (its own @testing-library/react/pure
+      // instance), so the outer registry's normal afterEach auto-cleanup never sees it — clean it up manually
+      // to avoid leaking DOM nodes into the tests that run after this one.
+      rtl.cleanup();
+    }
   });
 });
 

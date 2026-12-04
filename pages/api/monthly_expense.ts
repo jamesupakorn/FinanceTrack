@@ -351,6 +351,9 @@ async function handleExpensePaidPatch(
     }
     if (result.status === 'not_found') return res.status(404).json({ error: 'Credit card row not found' });
     if (result.status === 'cancelled') return res.status(409).json({ error: 'Credit card plan is cancelled' });
+    if (result.status === 'loan_payment_immutable') {
+      return res.status(409).json({ error: 'loan_payment_immutable', message: 'รายการชำระสินเชื่อเก็บเป็นประวัติถาวร — ใช้แก้ไขยอดชำระแทน' });
+    }
     if (result.status === 'needs_choice') {
       // ยอดหมุนเวียน totalDue > 0 ยังไม่มีการตัดสินใจ — client ต้องส่ง paymentAction 'full' | 'minimum' (SPEND-5)
       return res.status(409).json({ error: 'needs_choice', message: 'กรุณาเลือกจ่ายเต็มจำนวนหรือขั้นต่ำสำหรับยอดหมุนเวียน' });
