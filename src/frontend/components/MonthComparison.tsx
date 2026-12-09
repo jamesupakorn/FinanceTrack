@@ -63,10 +63,15 @@ function computeDelta(currentModel: MonthlySummaryModel, previousModel?: Monthly
   return { amount, percent };
 }
 
+// D7/UX §6.6: เดลต้าชิป (C8) อยู่ในคอลัมน์ท้ายความกว้างคงที่ของตัวมันเอง แยกจากคอลัมน์ตัวเลข — ค่า "—"
+// (ไม่มีเดือนอ้างอิง/หารด้วยศูนย์) ไม่ทำให้คอลัมน์ตัวเลขเลื่อน เพราะทั้งสองกรณีอยู่ใน DELTA_COLUMN_CLASS
+// เดียวกัน (ความกว้างคงที่ ไม่ใช่ w-fit)
+const DELTA_COLUMN_CLASS = 'inline-flex w-[104px] shrink-0 items-center justify-end';
+
 // เดลต้าชิป (C8) — ขึ้น = pos, ลง = neg, เสมอมีไอคอน+ข้อความกำกับ ไม่ใช้สีอย่างเดียว (N2)
 function DeltaBadge({ delta }: { delta?: Delta | null }) {
   if (!delta || delta.percent === null || delta.amount === null) {
-    return <span className="text-sm text-tertiary">—</span>;
+    return <span className={`${DELTA_COLUMN_CLASS} text-sm text-tertiary`}>—</span>;
   }
   const isUp = delta.amount >= 0;
   const Icon = isUp ? Icons.TrendingUp : Icons.TrendingDown;
@@ -74,13 +79,15 @@ function DeltaBadge({ delta }: { delta?: Delta | null }) {
   const absPercent = Math.abs(delta.percent);
   const tone = isUp ? 'border-pos/40 bg-pos/10 text-pos' : 'border-neg/40 bg-neg/10 text-neg';
   return (
-    <span className={`inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border px-space-2 py-[2px] text-xs font-medium ${tone}`}>
-      {/* ไอคอน+ตัวเลขที่เห็น ซ่อนจาก screen reader — มีเวอร์ชันอ่านง่ายแยกไว้ข้างล่างแทน (UX_SPEC §Accessibility) */}
-      <span aria-hidden="true" className="inline-flex items-center gap-1">
-        <Icon size={12} />
-        {`${word} ${absPercent}%`}
+    <span className={DELTA_COLUMN_CLASS}>
+      <span className={`inline-flex w-fit items-center gap-1 whitespace-nowrap rounded-full border px-space-2 py-[2px] text-xs font-medium ${tone}`}>
+        {/* ไอคอน+ตัวเลขที่เห็น ซ่อนจาก screen reader — มีเวอร์ชันอ่านง่ายแยกไว้ข้างล่างแทน (UX_SPEC §Accessibility) */}
+        <span aria-hidden="true" className="inline-flex items-center gap-1">
+          <Icon size={12} />
+          {`${word} ${absPercent}%`}
+        </span>
+        <span className="sr-only">{`${word} ${absPercent} เปอร์เซ็นต์`}</span>
       </span>
-      <span className="sr-only">{`${word} ${absPercent} เปอร์เซ็นต์`}</span>
     </span>
   );
 }
@@ -95,12 +102,30 @@ function PartialDataChip() {
   );
 }
 
-// แถวแบบ C4 ในการ์ด — ชื่อซ้าย (text-base), ยอดขวา tabular-nums
-function ComparisonRow({ label, value, emphasized }: { label: string; value: string; emphasized?: boolean }) {
+// ตาราง C5 (md+) — เซลล์ตัวเลขหนึ่งเซลล์ รับ maxChars เดียวกันกับการ์ด (D7/UX §6.6/interfaces §5)
+function FigureCell({ value, maxChars, emphasized }: { value: string; maxChars: number; emphasized?: boolean }) {
+  return (
+    <td
+      style={{ minWidth: `${maxChars}ch` }}
+      className={`whitespace-nowrap px-space-2 py-space-3 text-right font-numeric tabular-nums text-primary ${emphasized ? 'font-semibold' : ''}`}
+    >
+      {value}
+    </td>
+  );
+}
+
+// D7/UX §6.6: ความกว้างคอลัมน์ตัวเลขคงที่ตัวเดียวทั้งพาเนล (ไม่ใช่ต่อการ์ด) — maxChars คำนวณครั้งเดียวต่อ
+// การ render จากตัวเลขที่แสดงอยู่ทุกตัวในทุกเดือนที่มองเห็น (interfaces §5) ส่งเป็น prop ลงมาที่นี่
+function ComparisonRow({ label, value, maxChars, emphasized }: { label: string; value: string; maxChars: number; emphasized?: boolean }) {
   return (
     <div className={`flex min-h-11 items-center justify-between gap-space-3 border-b border-border-subtle py-space-2 last:border-b-0 ${emphasized ? 'pt-space-3' : ''}`}>
       <span className={`text-base ${emphasized ? 'font-semibold text-primary' : 'text-secondary'}`}>{label}</span>
-      <span className={`whitespace-nowrap tabular-nums ${emphasized ? 'text-lg font-bold text-primary' : 'text-base font-medium text-primary'}`}>{value}</span>
+      <span
+        style={{ minWidth: `${maxChars}ch` }}
+        className={`whitespace-nowrap text-right font-numeric tabular-nums ${emphasized ? 'text-lg font-bold text-primary' : 'text-base font-medium text-primary'}`}
+      >
+        {value}
+      </span>
     </div>
   );
 }
@@ -180,6 +205,26 @@ export default function MonthComparison() {
         : row.model[field as 'totalIncome' | 'totalOutflow' | 'savings' | 'netCashFlow'];
       return compareListValues(value(a), value(b), direction === 'desc');
     } : undefined);
+
+  // D7/UX §6.6: หนึ่งสเกลเดียวทั้งพาเนล — maxChars คือตัวเลขที่ยาวที่สุด (เป็นตัวอักษร) จากทุกแถว/ทุกคอลัมน์
+  // ตัวเลขของทุกเดือนที่มองเห็นอยู่ (visibleRows เท่านั้น ไม่ใช่ rows ทั้งหมด ตาม AC-WR-30/interfaces §5)
+  // คำนวณครั้งเดียวต่อ render ด้วย useMemo แล้วส่งลงเป็นความกว้างคอลัมน์เดียวกันทั้งการ์ดและตาราง (md+)
+  // ค่า "—" (ยาว 1 ตัวอักษร) ไม่ทำให้ max ลดลง เพราะ Math.max เทียบกับความยาวจริงของตัวเลขอื่นเสมอ
+  const maxChars = useMemo(() => {
+    let max = 1; // อย่างน้อย 1 ตัวอักษร กัน "—" เองล้นคอลัมน์ตอนไม่มีแถวเลย
+    visibleRows.forEach((row) => {
+      const figures = [
+        formatCurrency(row.model.totalIncome),
+        formatCurrency(row.model.generalExpense),
+        row.dailyFailed ? '—' : formatCurrency(row.model.dailyExpense),
+        formatCurrency(row.model.savings),
+        formatCurrency(row.model.creditCard),
+        formatCurrency(row.model.netCashFlow)
+      ];
+      figures.forEach((figure) => { max = Math.max(max, figure.length); });
+    });
+    return max;
+  }, [visibleRows]);
 
   if (rows === null) {
     // โครงร่างต้องมี [container-type:inline-size] และ @container query ชุดเดียวกับของจริง (:171, :177,
@@ -297,12 +342,12 @@ export default function MonthComparison() {
                     {row.dailyFailed && <PartialDataChip />}
                   </span>
                 </th>
-                <td className="whitespace-nowrap px-space-2 py-space-3 text-right tabular-nums text-primary">{formatCurrency(row.model.totalIncome)}</td>
-                <td className="whitespace-nowrap px-space-2 py-space-3 text-right tabular-nums text-primary">{formatCurrency(row.model.generalExpense)}</td>
-                <td className="whitespace-nowrap px-space-2 py-space-3 text-right tabular-nums text-primary">{row.dailyFailed ? '—' : formatCurrency(row.model.dailyExpense)}</td>
-                <td className="whitespace-nowrap px-space-2 py-space-3 text-right tabular-nums text-primary">{formatCurrency(row.model.savings)}</td>
-                <td className="whitespace-nowrap px-space-2 py-space-3 text-right tabular-nums text-primary">{formatCurrency(row.model.creditCard)}</td>
-                <td className="whitespace-nowrap px-space-2 py-space-3 text-right font-semibold tabular-nums text-primary">{formatCurrency(row.model.netCashFlow)}</td>
+                <FigureCell value={formatCurrency(row.model.totalIncome)} maxChars={maxChars} />
+                <FigureCell value={formatCurrency(row.model.generalExpense)} maxChars={maxChars} />
+                <FigureCell value={row.dailyFailed ? '—' : formatCurrency(row.model.dailyExpense)} maxChars={maxChars} />
+                <FigureCell value={formatCurrency(row.model.savings)} maxChars={maxChars} />
+                <FigureCell value={formatCurrency(row.model.creditCard)} maxChars={maxChars} />
+                <FigureCell value={formatCurrency(row.model.netCashFlow)} maxChars={maxChars} emphasized />
                 <td className="px-space-2 py-space-3 text-right">
                   <span className="inline-flex justify-end"><DeltaBadge delta={row.delta} /></span>
                   <span className="block text-xs text-secondary">{row.referenceMonth ? `เทียบกับ ${formatMonthLabelTH(row.referenceMonth)}` : 'ไม่มีเดือนอ้างอิง'}</span>
@@ -325,12 +370,12 @@ export default function MonthComparison() {
             <p className="text-xs text-secondary">{row.referenceMonth ? `เทียบกับ ${formatMonthLabelTH(row.referenceMonth)}` : 'ไม่มีเดือนอ้างอิง'}</p>
             {row.dailyFailed && <div className="mb-space-2"><PartialDataChip /></div>}
             <div className="flex flex-col">
-              <ComparisonRow label="รายรับ" value={formatCurrency(row.model.totalIncome)} />
-              <ComparisonRow label="รายจ่ายทั่วไป" value={formatCurrency(row.model.generalExpense)} />
-              <ComparisonRow label="รายจ่ายประจำวัน" value={row.dailyFailed ? '—' : formatCurrency(row.model.dailyExpense)} />
-              <ComparisonRow label="เงินออม" value={formatCurrency(row.model.savings)} />
-              <ComparisonRow label="บัตร & สินเชื่อ" value={formatCurrency(row.model.creditCard)} />
-              <ComparisonRow label="สุทธิ" value={formatCurrency(row.model.netCashFlow)} emphasized />
+              <ComparisonRow label="รายรับ" value={formatCurrency(row.model.totalIncome)} maxChars={maxChars} />
+              <ComparisonRow label="รายจ่ายทั่วไป" value={formatCurrency(row.model.generalExpense)} maxChars={maxChars} />
+              <ComparisonRow label="รายจ่ายประจำวัน" value={row.dailyFailed ? '—' : formatCurrency(row.model.dailyExpense)} maxChars={maxChars} />
+              <ComparisonRow label="เงินออม" value={formatCurrency(row.model.savings)} maxChars={maxChars} />
+              <ComparisonRow label="บัตร & สินเชื่อ" value={formatCurrency(row.model.creditCard)} maxChars={maxChars} />
+              <ComparisonRow label="สุทธิ" value={formatCurrency(row.model.netCashFlow)} maxChars={maxChars} emphasized />
             </div>
           </div>
         ))}

@@ -97,7 +97,7 @@ it('shows the approximate preview and fills the outstanding amount via "คื�
   expect(screen.getByText('กรอกจำนวนเงินเพื่อดูยอดคงเหลือ')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'คืนทั้งหมด' }));
   expect(amountInput().value).toBe('2000');
-  expect(await screen.findByTestId('savings-loan-repayment-preview')).toHaveTextContent('หลังคืน: ปิดรายการยืมนี้ ✓');
+  expect(await screen.findByTestId('savings-loan-repayment-preview')).toHaveTextContent('หลังคืน: ปิดรายการยืมนี้');
 });
 
 it('shows the non-blocking over-outstanding notice without blocking submit on the amount field', async () => {
@@ -140,7 +140,7 @@ it('shows the "closed" toast when the response status is closed, even if applied
   fireEvent.change(amountInput(), { target: { value: '5000' } });
   fireEvent.click(ackCheckbox());
   await act(async () => { fireEvent.click(confirmButton()); });
-  expect(showToast).toHaveBeenCalledWith('คืนครบแล้ว ปิดรายการยืม ✓');
+  expect(showToast).toHaveBeenCalledWith('คืนครบแล้ว ปิดรายการยืม');
 });
 
 it('shows the clamped-amount toast when the server applies less than requested but the loan stays open', async () => {

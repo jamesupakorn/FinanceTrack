@@ -214,9 +214,9 @@ export default function CreditSpendItems({
           {showAll ? 'แสดงน้อยลง' : `แสดงทั้งหมด (${items.length} รายการ)`}
         </button>
       )}
-      <p className="m-0 text-sm font-semibold text-primary">รวมรายการไม่ผ่อน {formatCurrency(total)} ฿</p>
+      <p className="m-0 font-[family-name:var(--font-numeric)] text-sm font-semibold tabular-nums text-primary">รวมรายการไม่ผ่อน {formatCurrency(total)} ฿</p>
     </>}
-    {deleting && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-space-4">
+    {deleting && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-scrim p-space-4">
       <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-label="ยืนยันลบรายการไม่ผ่อน" className="w-full max-w-sm rounded-md bg-surface-3 p-space-5" onKeyDown={event => {
         if (event.key === 'Escape' && !busyRef.current) { event.stopPropagation(); setDeleting(null); }
         if (event.key === 'Tab' && dialogRef.current) {

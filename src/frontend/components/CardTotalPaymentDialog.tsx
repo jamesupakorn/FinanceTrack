@@ -28,7 +28,7 @@ export default function CardTotalPaymentDialog({ row, paid, busy, onCancel, onCo
     return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus(); };
   }, []);
 
-  return <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-space-4">
+  return <div className="fixed inset-0 z-[120] flex items-center justify-center bg-scrim p-space-4">
     <div ref={dialogRef} role={paid ? 'dialog' : 'alertdialog'} aria-modal="true" aria-label={paid ? `ชำระ ${row.name}` : 'ยกเลิกการชำระทั้งหมดของบัตรนี้?'}
       className="w-full max-w-sm rounded-md bg-surface-3 p-space-5" onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); if (!busy) onCancel(); }
@@ -39,13 +39,13 @@ export default function CardTotalPaymentDialog({ row, paid, busy, onCancel, onCo
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }}>
       <h2 className="text-lg font-semibold text-primary">{paid ? `ชำระ ${row.name}` : 'ยกเลิกการชำระทั้งหมดของบัตรนี้?'}</h2>
-      <p className="my-space-3 text-sm text-secondary">งวดผ่อน (เต็มจำนวน) {formatCurrency(row.breakdown.installmentTotal)} ฿</p>
+      <p className="my-space-3 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">งวดผ่อน (เต็มจำนวน) {formatCurrency(row.breakdown.installmentTotal)} ฿</p>
       {needsChoice && <fieldset className="mb-space-4 flex flex-col gap-space-3 text-primary">
         <legend className="mb-space-2">ยอดหมุนเวียน</legend>
-        <label><input type="radio" name="card-payment" checked={action === 'full'} disabled={busy} onChange={() => setAction('full')} /> จ่ายเต็ม {formatCurrency(revolving.totalDue)} ฿</label>
-        <label><input type="radio" name="card-payment" checked={action === 'minimum'} disabled={busy} onChange={() => setAction('minimum')} /> จ่ายขั้นต่ำ {formatCurrency(revolving.minPaymentDue)} ฿ (ส่วนที่เหลือยกไปพร้อมดอกเบี้ย)</label>
+        <label className="font-[family-name:var(--font-numeric)] tabular-nums"><input type="radio" name="card-payment" checked={action === 'full'} disabled={busy} onChange={() => setAction('full')} /> จ่ายเต็ม {formatCurrency(revolving.totalDue)} ฿</label>
+        <label className="font-[family-name:var(--font-numeric)] tabular-nums"><input type="radio" name="card-payment" checked={action === 'minimum'} disabled={busy} onChange={() => setAction('minimum')} /> จ่ายขั้นต่ำ {formatCurrency(revolving.minPaymentDue)} ฿ (ส่วนที่เหลือยกไปพร้อมดอกเบี้ย)</label>
       </fieldset>}
-      {paid && revolving.paymentAction === 'minimum' && <p className="mb-space-3 text-sm text-secondary">ยอดหมุนเวียนชำระขั้นต่ำแล้ว {formatCurrency(revolving.minPaymentDue)} ฿ — คงสถานะเดิม</p>}
+      {paid && revolving.paymentAction === 'minimum' && <p className="mb-space-3 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">ยอดหมุนเวียนชำระขั้นต่ำแล้ว {formatCurrency(revolving.minPaymentDue)} ฿ — คงสถานะเดิม</p>}
       <div className="flex gap-space-3">
         <button ref={cancelRef} className={BUTTON} type="button" disabled={busy} onClick={onCancel}>ยกเลิก</button>
         <button className={BUTTON} type="button" disabled={busy} onClick={() => onConfirm(needsChoice ? action : undefined)}>ยืนยัน</button>

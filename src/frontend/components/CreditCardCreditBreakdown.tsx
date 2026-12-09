@@ -65,7 +65,7 @@ export default function CreditCardCreditBreakdown({ id, cards, totalAvailable, t
     <section id={id} aria-labelledby={titleId} className={`${CARD} flex flex-col gap-space-3`} onKeyDown={handleKeyDown}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-space-3 gap-y-space-1">
         <h2 id={titleId} className={SECTION_TITLE}>วงเงินคงเหลือแยกตามบัตร</h2>
-        <span className="text-sm text-secondary">{`${formatCurrency(totalAvailable || 0)} / ${formatCurrency(totalLimit || 0)} บาท · ${cards.length} บัตร`}</span>
+        <span className="font-[family-name:var(--font-numeric)] text-sm text-secondary tabular-nums">{`${formatCurrency(totalAvailable || 0)} / ${formatCurrency(totalLimit || 0)} บาท · ${cards.length} บัตร`}</span>
       </div>
 
       <ul aria-label="บัตรเรียงตามวงเงินคงเหลือจากน้อยไปมาก" className="m-0 flex list-none flex-col gap-space-2 p-0">

@@ -32,8 +32,8 @@ import {
 // Graphite class constants (ไฟล์นี้ถือของตัวเอง — รูปแบบเดียวกับ DashboardCalendarSection.tsx)
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
 const MOTION = 'transition-colors duration-fast ease-graphite motion-reduce:transition-none';
-// z-[110]/z-[120] อยู่เหนือ bottom nav (z-[100]) ตาม overlay ladder ของแอป (D-8) และไม่มี backdrop-filter
-const BACKDROP_BASE = 'fixed inset-0 flex items-stretch justify-center overflow-y-auto bg-[rgba(10,10,11,0.72)] p-0 md:items-center md:p-space-5';
+// z-[110]/z-[120] อยู่เหนือ bottom nav (z-[100]) ตาม overlay ladder ของแอป (D-8) และไม่มีเบลอพื้นหลัง
+const BACKDROP_BASE = 'fixed inset-0 flex items-stretch justify-center overflow-y-auto bg-scrim p-0 md:items-center md:p-space-5';
 const CAL_BACKDROP = `${BACKDROP_BASE} z-[110]`;
 const CONFIRM_BACKDROP = `${BACKDROP_BASE} z-[120]`;
 const PANEL_BASE = 'flex w-full flex-col border border-border-default shadow-elev-3 h-dvh max-h-dvh rounded-none md:h-auto md:max-h-[calc(100dvh-40px)] md:rounded-lg';

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { showToast } from '../../shared/utils/frontend/toast';
 import type { BankAccount } from '../../shared/utils/bankAccountShape';
+import { Icons } from './Icons';
 
 interface BankAccountDraft {
   key: string;
@@ -186,7 +187,7 @@ export default function BankAccountManager({
                   aria-label={`ลบบัญชี ${draft.name || 'ที่ยังไม่ตั้งชื่อ'}`}
                   disabled={disabled}
                 >
-                  <span aria-hidden="true">✕</span>
+                  <Icons.X size={16} />
                 </button>
               </div>
               {errors[draft.key] && <p id={errorId} className="mb-0 mt-space-1 text-xs text-neg">{errors[draft.key]}</p>}

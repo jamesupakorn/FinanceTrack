@@ -134,7 +134,7 @@ export default function SavingsGoalAdjustmentHistory({
       onToggle={event => setOpen(event.currentTarget.open)}
     >
       <summary className={`flex min-h-11 cursor-pointer select-none items-center gap-space-2 text-sm font-medium text-secondary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
-        {open ? '▼' : '▶'} ประวัติการปรับยอด ({sortedList.length})
+        {open ? <Icons.ChevronDown size={16} /> : <Icons.ChevronRight size={16} />} ประวัติการปรับยอด ({sortedList.length})
       </summary>
       <ul ref={listRef} aria-label={`ประวัติการปรับยอด ${goalName}`} className="m-0 flex list-none flex-col p-0">
         {visibleList.map(adjustment => {

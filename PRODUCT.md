@@ -18,8 +18,11 @@ Success = เปิดแอป กรอกข้อมูล กด Save ภ�
 
 ## Brand Personality
 
-Premium dark — focused, minimal, confident
-Feels like a personal CFO tool: มืออาชีพแต่ไม่ซับซ้อนเกินไป
+"Warm App Surface" (2026-12-04, ADR-039; replaces "Premium dark")
+Warm, soft, immediately familiar: ปิดบัญชีสิ้นเดือนแล้วรู้สึกเหมือนใช้แอปธนาคารที่ครอบครัวไว้ใจอยู่แล้ว
+(K PLUS / SCB Easy) ไม่ใช่ dashboard สาย finance-bro และไม่ใช่แบบฟอร์มราชการ
+มีทั้ง light (พื้นครีม การ์ดขาว) และ dark (พื้นน้ำตาลเข้มอบอุ่น) ตาม `prefers-color-scheme` ของเครื่อง
+สี accent สีเดียว ใช้กับสิ่งที่ "กดได้" เท่านั้น
 
 ## Anti-references
 
@@ -27,6 +30,8 @@ Feels like a personal CFO tool: มืออาชีพแต่ไม่ซั
 - Fintech SaaS ที่ cluttered และหนัก (Intuit/Mint/Quickbooks style)
 - Navy-and-gold "finance bro" aesthetic
 - Dashboard ที่เต็มไปด้วย chart widget เหมือน Tableau
+- Dashboard โทนน้ำเงินองค์กรเย็นชา และ chrome มืดแบบ "premium fintech" (เช่น Graphite เดิม)
+- Card-grid SaaS ทั่วไปที่ไม่มีบุคลิก
 
 ## Design Principles
 

@@ -125,7 +125,7 @@ const BTN_PRIMARY = `inline-flex min-h-11 items-center justify-center gap-space-
 export const BTN_GHOST = `inline-flex min-h-11 items-center justify-center gap-space-2 rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-medium text-primary transition-colors duration-fast ease-graphite hover:bg-surface-3 ${FOCUS_RING}`;
 const ICON_BTN = `flex h-11 w-11 shrink-0 items-center justify-center rounded-sm border border-border-default bg-surface-2 text-secondary transition-colors duration-fast ease-graphite hover:bg-surface-3 ${FOCUS_RING}`;
 export const SECTION_TITLE = 'm-0 text-lg font-semibold text-primary';
-const WARN_CHIP = 'inline-flex w-fit items-center gap-space-1 rounded-full border border-warn/40 bg-warn/14 px-space-2 py-[2px] text-xs font-medium text-warn';
+const WARN_CHIP = 'inline-flex w-fit items-center gap-space-1 rounded-full border border-warn/40 bg-warn/10 px-space-2 py-[2px] text-xs font-medium text-warn';
 
 /** เมนู ⋯ ของการ์ด — ปิดเมื่อคลิกนอกพื้นที่หรือกด Escape (แบบเดียวกับ userMenuWrapper ใน edit.js) */
 export function CardMenu({ card, onEdit, onAddPlan, onDelete }: {
@@ -406,7 +406,7 @@ export default function CreditCardDashboard({
   if (!cards.length) {
     return (
       <div className="flex flex-col items-center gap-space-3 rounded-md border border-dashed border-border-default bg-sunken px-space-5 py-space-7 text-center">
-        <Icons.CreditCard size={48} color="var(--color-accent, #D4A857)" />
+        <Icons.CreditCard size={48} color="var(--accent)" />
         <h2 className="m-0 text-lg font-semibold text-primary">ยังไม่มีบัตรหรือสินเชื่อ</h2>
         <p className="m-0 text-sm text-secondary">เพิ่มบัตรเครดิตหรือสินเชื่อเพื่อเริ่มติดตามหนี้และค่างวด</p>
         <button type="button" className={BTN_PRIMARY} onClick={onAddCard}>
@@ -486,7 +486,7 @@ export default function CreditCardDashboard({
           >
             {formatCurrency(totals?.availableCredit || 0)}
           </span>
-          <span className="text-xs text-tertiary">{`/ `}<span className="whitespace-nowrap">{formatCurrency(totals?.creditLimit || 0)}</span>{` บาท`}</span>
+          <span className="text-xs text-tertiary">{`/ `}<span className="whitespace-nowrap font-[family-name:var(--font-numeric)] tabular-nums">{formatCurrency(totals?.creditLimit || 0)}</span>{` บาท`}</span>
         </button>
         <button
           type="button"
@@ -522,9 +522,9 @@ export default function CreditCardDashboard({
             <span className="whitespace-nowrap">{formatCurrency(totals?.remainingPayable || 0)}</span>{' บาท'}
           </span>
           <span className="m-0 mt-space-1 block text-xs text-tertiary">
-            {'ครบกำหนดเร็ว ๆ นี้ '}<span className="max-w-full break-all">{formatCurrency(monthlyDueTotal)}</span>
+            {'ครบกำหนดเร็ว ๆ นี้ '}<span className="max-w-full break-all font-[family-name:var(--font-numeric)] tabular-nums">{formatCurrency(monthlyDueTotal)}</span>
             {` · ${dueCardCount} ${countUnit}`}
-            {' · เหลือวงเงิน '}<span className="whitespace-nowrap">{formatCurrency(totals?.availableCredit || 0)}</span>
+            {' · เหลือวงเงิน '}<span className="whitespace-nowrap font-[family-name:var(--font-numeric)] tabular-nums">{formatCurrency(totals?.availableCredit || 0)}</span>
             {` · ${totals?.ongoingPlanCount || 0} แผน`}
           </span>
           <span aria-hidden="true" className="mt-space-2 flex items-center gap-space-1 text-xs text-secondary">
@@ -610,7 +610,7 @@ export default function CreditCardDashboard({
         </div>
 
         {upcoming.length === 0 ? (
-          <p className="m-0 text-sm text-tertiary">{`ไม่มีรายการครบกำหนดใน ${UPCOMING_WINDOW_DAYS} วันนี้ 🎉`}</p>
+          <p className="m-0 inline-flex items-center gap-space-1 text-sm text-tertiary">{`ไม่มีรายการครบกำหนดใน ${UPCOMING_WINDOW_DAYS} วันนี้`}<Icons.Confetti size={16} /></p>
         ) : (
           <div className="flex flex-col gap-space-3">
             <ul
@@ -625,12 +625,12 @@ export default function CreditCardDashboard({
                   <li key={group.key}>
                     <article
                       className="flex min-h-14 min-w-0 flex-col gap-space-2 rounded-sm border border-border-default bg-surface-2 p-space-3"
-                      style={{ borderLeft: `4px solid ${overdue ? 'var(--color-neg, #F87171)' : (group.card.color || 'var(--color-accent, #D4A857)')}` }}
+                      style={{ borderLeft: `4px solid ${overdue ? 'var(--neg)' : (group.card.color || 'var(--accent)')}` }}
                       aria-labelledby={headingId}
                     >
                       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-space-3">
                         <h3 id={headingId} className="m-0 inline-flex min-w-0 items-center gap-space-2 break-words font-medium text-primary">
-                          {overdue && <Icons.AlertTriangle size={16} color="var(--color-neg, #F87171)" />}
+                          {overdue && <Icons.AlertTriangle size={16} color="var(--neg)" />}
                           <span className="h-3 w-3 shrink-0 rounded-xs" style={{ background: group.card.color }} aria-hidden="true" />
                           <span className="min-w-0 break-words">{`${group.card.name}${group.card.last4 ? ` ····${group.card.last4}` : ''}`}</span>
                         </h3>
@@ -642,10 +642,10 @@ export default function CreditCardDashboard({
                       {(group.installmentCount > 0 || group.revolvingSubtotal > 0) && (
                         <div className="flex min-w-0 flex-wrap gap-x-space-4 gap-y-space-1 text-xs text-secondary">
                           {group.installmentCount > 0 && (
-                            <span className="break-words">{`ผ่อนชำระ ${group.installmentCount} งวด · ${formatCurrency(group.installmentSubtotal)} บาท`}</span>
+                            <span className="break-words font-[family-name:var(--font-numeric)] tabular-nums">{`ผ่อนชำระ ${group.installmentCount} งวด · ${formatCurrency(group.installmentSubtotal)} บาท`}</span>
                           )}
                           {group.revolvingSubtotal > 0 && (
-                            <span className="break-words">{`ยอดหมุนเวียน · ${formatCurrency(group.revolvingSubtotal)} บาท`}</span>
+                            <span className="break-words font-[family-name:var(--font-numeric)] tabular-nums">{`ยอดหมุนเวียน · ${formatCurrency(group.revolvingSubtotal)} บาท`}</span>
                           )}
                         </div>
                       )}

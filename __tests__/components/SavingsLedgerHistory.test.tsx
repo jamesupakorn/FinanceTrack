@@ -60,7 +60,7 @@ beforeEach(() => jest.clearAllMocks());
 
 it('shows open loans expanded by default, oldest first, with a plain-info age label (no deadline wording)', () => {
   const { container } = renderHistory();
-  expect(screen.getByText('▼ เงินยืมที่ยังไม่คืน (2)')).toBeInTheDocument();
+  expect(screen.getByText(/เงินยืมที่ยังไม่คืน \(2\)/)).toBeInTheDocument();
   expect(screen.getByText(/เปิดมา/)).toBeInTheDocument();
   const text = container.textContent ?? '';
   for (const forbidden of ['ครบกำหนด', 'เกินกำหนด', 'ค้างชำระ', 'เลยกำหนด', 'overdue']) {
@@ -77,7 +77,7 @@ it('shows "⋯" only on the open loan with zero repayments, not on the one with 
 it('closed loans and withdrawals share one collapsed history list, newest first', async () => {
   const user = userEvent.setup();
   renderHistory();
-  await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (2)'));
+  await user.click(screen.getByText('ประวัติการยืม/ถอน (2)'));
   expect(screen.getByText(/ถอนจากยอดกลาง/)).toBeInTheDocument();
   expect(screen.getByText(/คืนครบแล้ว/)).toBeInTheDocument();
 });
@@ -109,7 +109,7 @@ it('deletes a withdrawal after confirm', async () => {
   deleteWithdrawal.mockResolvedValue({ success: true });
   const user = userEvent.setup();
   const { onChanged } = renderHistory();
-  await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (2)'));
+  await user.click(screen.getByText('ประวัติการยืม/ถอน (2)'));
   await user.click(screen.getByRole('button', { name: /ตัวเลือกของรายการถอน 500.00 บาท/ }));
   await user.click(screen.getByRole('menuitem', { name: 'ลบ (บันทึกผิด)' }));
   await user.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -240,7 +240,7 @@ describe('delete confirm strip focus management (UX_SPEC §6.4, F-S4-4)', () => 
     deleteWithdrawal.mockResolvedValue({ success: true });
     const user = userEvent.setup();
     const { rerender, focusWithdrawalButton } = renderFocus([], [withdrawalX]);
-    await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (1)'));
+    await user.click(screen.getByText('ประวัติการยืม/ถอน (1)'));
     await user.click(screen.getByRole('button', { name: /ตัวเลือกของรายการถอน 1,500.00 บาท/ }));
     await user.click(screen.getByRole('menuitem', { name: 'ลบ (บันทึกผิด)' }));
     await user.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -262,7 +262,7 @@ describe('delete confirm strip focus management (UX_SPEC §6.4, F-S4-4)', () => 
     deleteWithdrawal.mockResolvedValue({ success: true });
     const user = userEvent.setup();
     const { rerender } = renderFocus([], [withdrawalX, withdrawalY]);
-    await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (2)'));
+    await user.click(screen.getByText('ประวัติการยืม/ถอน (2)'));
     // newest first: withdrawalY (2026-04-02) renders before withdrawalX (2026-04-01)
     await user.click(screen.getByRole('button', { name: /ตัวเลือกของรายการถอน 2,500.00 บาท/ }));
     await user.click(screen.getByRole('menuitem', { name: 'ลบ (บันทึกผิด)' }));
@@ -346,7 +346,7 @@ describe('delete confirm strip focus management (UX_SPEC §6.4, F-S4-4)', () => 
       deleteWithdrawal.mockResolvedValue({ success: true });
       const user = userEvent.setup();
       const { rerender } = renderFocus([closedLoanMid], [withdrawalNew, withdrawalOld]);
-      await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (3)'));
+      await user.click(screen.getByText('ประวัติการยืม/ถอน (3)'));
       await user.click(screen.getByRole('button', { name: /ตัวเลือกของรายการถอน 100.00 บาท/ }));
       await user.click(screen.getByRole('menuitem', { name: 'ลบ (บันทึกผิด)' }));
       await user.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -368,7 +368,7 @@ describe('delete confirm strip focus management (UX_SPEC §6.4, F-S4-4)', () => 
       deleteWithdrawal.mockResolvedValue({ success: true });
       const user = userEvent.setup();
       const { rerender } = renderFocus([closedLoanMid], [withdrawalNew, withdrawalOld]);
-      await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (3)'));
+      await user.click(screen.getByText('ประวัติการยืม/ถอน (3)'));
       await user.click(screen.getByRole('button', { name: /ตัวเลือกของรายการถอน 200.00 บาท/ }));
       await user.click(screen.getByRole('menuitem', { name: 'ลบ (บันทึกผิด)' }));
       await user.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -418,7 +418,7 @@ describe('delete confirm strip focus management (UX_SPEC §6.4, F-S4-4)', () => 
       deleteWithdrawal.mockRejectedValue(Object.assign(new Error('withdrawal_not_found'), { code: 'withdrawal_not_found' }));
       const user = userEvent.setup();
       const { rerender, focusWithdrawalButton } = renderFocus([], [withdrawalX]);
-      await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (1)'));
+      await user.click(screen.getByText('ประวัติการยืม/ถอน (1)'));
       await user.click(screen.getByRole('button', { name: /ตัวเลือกของรายการถอน 1,500.00 บาท/ }));
       await user.click(screen.getByRole('menuitem', { name: 'ลบ (บันทึกผิด)' }));
       await user.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -443,7 +443,7 @@ describe('delete confirm strip focus management (UX_SPEC §6.4, F-S4-4)', () => 
 it('allows only one delete-confirm strip open at a time across both sections', async () => {
   const user = userEvent.setup();
   renderHistory();
-  await user.click(screen.getByText('▶ ประวัติการยืม/ถอน (2)'));
+  await user.click(screen.getByText('ประวัติการยืม/ถอน (2)'));
   await user.click(screen.getByRole('button', { name: /ตัวเลือกของรายการยืม 3,000.00 บาท/ }));
   await user.click(screen.getByRole('menuitem', { name: 'ลบ (บันทึกผิด)' }));
   expect(screen.getByText(/ลบรายการยืม 3,000.00 ฿ นี้/)).toBeInTheDocument();

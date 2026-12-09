@@ -4,9 +4,10 @@
  * (Amendment A5) — เจ้าของเดียวคือ WorkspaceShell.js ซึ่งเรียกผ่าน guard()/registerPopGuard (overlayHistory.ts)/
  * onBeforeNavigate — ตัวมันเองก็เป็น overlay (useBackToClose) ดังนั้น Back บนไดอะล็อกนี้ = onStay (D-SBC-5)
  *
- * chrome (backdrop/modal/modalNarrow/modalHeader/modalTitle/closeButton/modalBody/confirmText/
- * modalFooter/secondaryButton/primaryButton) ใช้คลาสร่วมจาก CreditCardForm.module.css เหมือนที่
- * RevolvingConfirmDialog (ExpenseCalendarModal.js:70-140) ทำอยู่แล้ว — ไม่สร้าง stylesheet โมดัลใหม่
+ * chrome (backdrop/modal/header/title/close/body/confirm-text/footer/secondary/primary button) is
+ * on Tailwind utilities against the §3.1 token set (D3: migrated off the shared CreditCardForm.module.css
+ * classes — that stylesheet is deleted, see .pipeline/changes.md). Overlay uses `bg-scrim` with
+ * no blur filter at all (AC-WR-15/16).
  * focus trap ใช้ getTabbableElements จาก src/shared/utils/frontend/focusTrap.js (shared helper)
  * เหมือนที่ CreditCardForm.js/ExpenseCalendarModal.js ใช้ — ไม่มี local copy ของ selector/ฟังก์ชันแล้ว
  *
@@ -20,7 +21,18 @@ import { useEffect, useRef } from 'react';
 import { Icons } from './Icons';
 import { getTabbableElements } from '../../shared/utils/frontend/focusTrap';
 import { useBackToClose } from '../../shared/utils/frontend/useBackToClose';
-import formStyles from '../styles/CreditCardForm.module.css';
+
+const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
+const BACKDROP = 'fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-scrim p-space-5';
+const MODAL = 'flex max-h-[calc(100vh-40px)] w-full max-w-[440px] flex-col overflow-hidden rounded-lg border border-border-default bg-surface-3 shadow-elev-3';
+const MODAL_HEADER = 'flex items-center justify-between gap-space-3 border-b border-border-subtle px-space-5 py-space-4';
+const MODAL_TITLE = 'text-base font-bold text-primary';
+const CLOSE_BUTTON = `flex h-11 w-11 shrink-0 items-center justify-center rounded-sm border border-border-default bg-surface-2 text-secondary ${FOCUS_RING}`;
+const MODAL_BODY = 'flex flex-col gap-space-4 px-space-5 py-space-4';
+const CONFIRM_TEXT = 'text-sm leading-7 text-secondary';
+const MODAL_FOOTER = 'flex items-center justify-end gap-space-3 border-t border-border-subtle px-space-5 py-space-4';
+const SECONDARY_BUTTON = `min-h-11 rounded-sm border border-border-default bg-surface-2 px-space-5 text-sm font-semibold text-primary ${FOCUS_RING}`;
+const PRIMARY_BUTTON = `min-h-11 rounded-sm bg-accent px-space-5 text-sm font-semibold text-on-accent ${FOCUS_RING}`;
 
 interface UnsavedChangesDialogProps {
   open: boolean;
@@ -100,7 +112,7 @@ export default function UnsavedChangesDialog({ open, message, onStay, onLeave }:
 
   return (
     <div
-      className={formStyles.backdrop}
+      className={BACKDROP}
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) handleStay();
@@ -108,30 +120,30 @@ export default function UnsavedChangesDialog({ open, message, onStay, onLeave }:
     >
       <div
         ref={dialogRef}
-        className={`${formStyles.modal} ${formStyles.modalNarrow}`}
+        className={MODAL}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="unsaved-changes-dialog-title"
       >
-        <div className={formStyles.modalHeader}>
-          <h2 id="unsaved-changes-dialog-title" className={formStyles.modalTitle}>ยังไม่ได้บันทึก</h2>
-          <button type="button" className={formStyles.closeButton} onClick={handleStay} aria-label="ปิด" tabIndex={0}>
+        <div className={MODAL_HEADER}>
+          <h2 id="unsaved-changes-dialog-title" className={MODAL_TITLE}>ยังไม่ได้บันทึก</h2>
+          <button type="button" className={CLOSE_BUTTON} onClick={handleStay} aria-label="ปิด" tabIndex={0}>
             <Icons.X size={18} />
           </button>
         </div>
-        <div className={formStyles.modalBody}>
-          <p className={formStyles.confirmText}>{message}</p>
+        <div className={MODAL_BODY}>
+          <p className={CONFIRM_TEXT}>{message}</p>
         </div>
-        <div className={formStyles.modalFooter}>
+        <div className={MODAL_FOOTER}>
           {/* tabIndex={0} ชัดเจน (เหมือน MonthManager.js's modal) — Safari ไม่ใส่ <button> เข้า native
               keyboard-Tab order ให้เองถ้า "Full Keyboard Access" ปิดอยู่ (ค่าเริ่มต้นของ macOS/iOS) ทำให้
               Shift+Tab จากปุ่มสุดท้ายกระโดดข้าม secondaryButton ไปยัง element ถัดไปนอก dialog แทนที่จะ
               วนกลับมาในนี้ — ตรงกับ root cause เดียวกับที่พบใน focus-return WebKit divergence (AC-A5-12
               §Gaps): Safari ต้องมี tabindex ชัดเจนถึงจะนับ element นั้นเข้า keyboard focus flow */}
-          <button type="button" className={formStyles.secondaryButton} onClick={handleLeave} tabIndex={0}>
+          <button type="button" className={SECONDARY_BUTTON} onClick={handleLeave} tabIndex={0}>
             ออกโดยไม่บันทึก
           </button>
-          <button ref={stayButtonRef} type="button" className={formStyles.primaryButton} onClick={handleStay} tabIndex={0}>
+          <button ref={stayButtonRef} type="button" className={PRIMARY_BUTTON} onClick={handleStay} tabIndex={0}>
             กลับไปบันทึก
           </button>
         </div>

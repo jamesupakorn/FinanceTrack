@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { formatCurrency, parseAndFormat, parseToNumber } from '../../shared/utils/frontend/numberUtils';
 import { salaryAPI, incomeAPI, taxAPI } from '../../shared/utils/frontend/apiUtils';
 import { showToast } from '../../shared/utils/frontend/toast';
+import { Icons } from './Icons';
 import {
   OT_MULTIPLIERS,
   LEGACY_OVERTIME_KEYS,
@@ -227,7 +228,7 @@ function SalaryItemRow({
       {item.locked ? <div className="flex items-end gap-space-2"><span className="flex-1 text-base text-primary">{item.label}</span></div> : (
         <div className="flex items-end gap-space-2">
           <div className="flex flex-1 flex-col gap-space-1"><span className={FIELD_LABEL}>ชื่อรายการ</span><input type="text" value={item.label} onChange={event => onLabelChange(item.id, event.target.value)} placeholder={typeLabelHint} className={INPUT} aria-label={`แก้ไขชื่อ${removeAriaLabel}`} /></div>
-          <button type="button" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-surface-2 hover:text-neg ${FOCUS_RING}`} onClick={() => onRemove(item.id)} aria-label={`ลบ${removeAriaLabel}นี้`}>✕</button>
+          <button type="button" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-surface-2 hover:text-neg ${FOCUS_RING}`} onClick={() => onRemove(item.id)} aria-label={`ลบ${removeAriaLabel}นี้`}><Icons.X size={16} /></button>
         </div>
       )}
       <div className="flex flex-col gap-space-1"><span className={FIELD_LABEL}>จำนวนเงิน</span><input type="text" value={item.value} onChange={event => onValueChange(item.id, event.target.value)} onBlur={event => onValueBlur(item.id, event.target.value)} onFocus={onAmountFocus} placeholder="0.00" className={`${INPUT} font-numeric text-lg font-semibold tabular-nums`} aria-label={item.locked ? `จำนวนเงิน${item.label}` : `จำนวนเงิน${removeAriaLabel}`} inputMode="decimal" /></div>
@@ -242,7 +243,7 @@ function OvertimeItemRow({ row, amount, onHoursChange, onHoursBlur, onMultiplier
         <div className="flex w-24 flex-col gap-space-1"><span className={FIELD_LABEL}>ชั่วโมง</span><input type="text" value={row.hours} onChange={event => onHoursChange(row.id, event.target.value)} onBlur={event => onHoursBlur(row.id, event.target.value)} placeholder="0" className={`${INPUT} font-numeric tabular-nums`} aria-label="จำนวนชั่วโมง OT" inputMode="decimal" /></div>
         <div className="flex flex-1 flex-col gap-space-1"><span className={FIELD_LABEL}>ตัวคูณ</span><select value={String(row.multiplier)} onChange={event => onMultiplierChange(row.id, event.target.value)} className={INPUT} aria-label="ตัวคูณ OT">{OT_MULTIPLIERS.map(multiplier => <option key={multiplier} value={multiplier}>{`${multiplier} เท่า`}</option>)}</select></div>
       </div>
-      <div className="flex items-end gap-space-2"><div className="flex flex-1 flex-col gap-space-1"><span className={FIELD_LABEL}>จำนวนเงิน</span><span className="font-numeric text-lg font-semibold tabular-nums text-primary">{formatBaht(amount)}</span></div><button type="button" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-surface-2 hover:text-neg ${FOCUS_RING}`} onClick={() => onRemove(row.id)} aria-label="ลบรายการ OT นี้">✕</button></div>
+      <div className="flex items-end gap-space-2"><div className="flex flex-1 flex-col gap-space-1"><span className={FIELD_LABEL}>จำนวนเงิน</span><span className="font-numeric text-lg font-semibold tabular-nums text-primary">{formatBaht(amount)}</span></div><button type="button" className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-sm text-secondary hover:bg-surface-2 hover:text-neg ${FOCUS_RING}`} onClick={() => onRemove(row.id)} aria-label="ลบรายการ OT นี้"><Icons.X size={16} /></button></div>
     </div>
   );
 }

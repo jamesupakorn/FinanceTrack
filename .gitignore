@@ -46,3 +46,6 @@ next-env.d.ts
 
 # impeccable skill critique storage
 .impeccable/
+
+# agent-host environment checkpoint artifact, unrelated to this project
+.github/modernize/

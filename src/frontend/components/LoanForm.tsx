@@ -430,7 +430,7 @@ export default function LoanForm({
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-end justify-center overflow-y-auto bg-[rgba(10,10,11,0.72)] p-0 backdrop-blur-sm md:items-center md:p-space-5"
+      className="fixed inset-0 z-[110] flex items-end justify-center overflow-y-auto bg-scrim p-0 md:items-center md:p-space-5"
       role="presentation"
       onMouseDown={event => {
         if (event.target === event.currentTarget) handleClose();
@@ -547,8 +547,8 @@ export default function LoanForm({
                 {preview && (
                   <div className="flex flex-col gap-space-1 rounded-sm border border-border-subtle bg-surface-1 p-space-3" aria-live="polite">
                     <strong className="text-sm text-primary">ประมาณการค่างวด</strong>
-                    <span className="text-sm text-secondary">{`ค่างวดประมาณ ${formatCurrency(preview.schedule[0]?.payment ?? 0)} บาท · ${parseMonthCount(form)} งวด`}</span>
-                    <span className="text-xs text-tertiary">{`ดอกเบี้ยรวม ${formatCurrency(preview.totalInterest)} บาท · ยอดชำระรวม ${formatCurrency(preview.totalPayable)} บาท`}</span>
+                    <span className="font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">{`ค่างวดประมาณ ${formatCurrency(preview.schedule[0]?.payment ?? 0)} บาท · ${parseMonthCount(form)} งวด`}</span>
+                    <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">{`ดอกเบี้ยรวม ${formatCurrency(preview.totalInterest)} บาท · ยอดชำระรวม ${formatCurrency(preview.totalPayable)} บาท`}</span>
                     {preview.schedule.length > 0 && <span className="text-xs text-tertiary">{`งวดสุดท้าย ${formatMonthKeyTH(preview.schedule[preview.schedule.length - 1].dueMonth)}`}</span>}
                   </div>
                 )}

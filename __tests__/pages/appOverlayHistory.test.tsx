@@ -10,6 +10,7 @@ import type { AppProps } from 'next/app';
 import { render, screen } from '@testing-library/react';
 import MyApp from '../../pages/_app';
 import { installOverlayHistory } from '../../src/shared/utils/frontend/overlayHistory';
+import { THEME_PREFERENCE_KEY } from '../../src/shared/utils/frontend/themePreference';
 
 const mockTeardown = jest.fn();
 
@@ -21,10 +22,6 @@ jest.mock('next/router', () => ({
   __esModule: true,
   default: { asPath: '/', events: { on: jest.fn(), off: jest.fn() } },
   useRouter: () => ({ pathname: '/', asPath: '/', push: jest.fn(), replace: jest.fn() })
-}));
-
-jest.mock('../../src/frontend/contexts/ThemeContext', () => ({
-  ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>
 }));
 
 jest.mock('../../src/frontend/contexts/SessionContext', () => ({
@@ -59,6 +56,48 @@ it('installs once with the next/router singleton and tears down on unmount', () 
 
   unmount();
   expect(mockTeardown).toHaveBeenCalledTimes(1);
+});
+
+it('syncs cross-tab theme changes on a page without the toggle and unsubscribes on unmount', () => {
+  window.localStorage.removeItem(THEME_PREFERENCE_KEY);
+  delete document.documentElement.dataset.theme;
+  const { unmount } = renderApp();
+
+  try {
+    window.localStorage.setItem(THEME_PREFERENCE_KEY, 'dark');
+    window.dispatchEvent(new StorageEvent('storage', { key: THEME_PREFERENCE_KEY, newValue: 'dark' }));
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    window.localStorage.setItem(THEME_PREFERENCE_KEY, 'system');
+    window.dispatchEvent(new StorageEvent('storage', { key: THEME_PREFERENCE_KEY, newValue: 'system' }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    unmount();
+    window.localStorage.setItem(THEME_PREFERENCE_KEY, 'light');
+    window.dispatchEvent(new StorageEvent('storage', { key: THEME_PREFERENCE_KEY, newValue: 'light' }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+  } finally {
+    unmount();
+    window.localStorage.removeItem(THEME_PREFERENCE_KEY);
+    delete document.documentElement.dataset.theme;
+  }
+});
+
+it.each([
+  ['dark', 'dark'],
+  ['system', undefined]
+])('reconciles an earlier cross-tab change to %s on app mount', (stored, expected) => {
+  document.documentElement.dataset.theme = 'light';
+  window.localStorage.setItem(THEME_PREFERENCE_KEY, stored);
+  const { unmount } = renderApp();
+
+  try {
+    expect(document.documentElement.dataset.theme).toBe(expected);
+  } finally {
+    unmount();
+    window.localStorage.removeItem(THEME_PREFERENCE_KEY);
+    delete document.documentElement.dataset.theme;
+  }
 });
 
 it('installOverlayHistory is imported only by pages/_app.tsx within src/ and pages/', () => {

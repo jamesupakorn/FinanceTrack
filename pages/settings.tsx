@@ -20,6 +20,7 @@ import Layout from '../src/frontend/components/Layout';
 import ActivityHistory from '../src/frontend/components/ActivityHistory';
 import BudgetThresholdForm from '../src/frontend/components/BudgetThresholdForm';
 import BankAccountManager from '../src/frontend/components/BankAccountManager';
+import ThemeToggle from '../src/frontend/components/ThemeToggle';
 import { useSession } from '../src/frontend/contexts/SessionContext';
 import { userSettingsAPI } from '../src/shared/utils/frontend/apiUtils';
 import { DEFAULT_BUDGET_THRESHOLDS } from '../src/shared/utils/frontend/monthlySummary';
@@ -139,6 +140,15 @@ export default function SettingsPage() {
   return (
     <Layout activeNav="settings" title="ตั้งค่า" onBeforeNavigate={handleBeforeNavigate}>
       <div className="flex w-full max-w-2xl flex-col gap-space-5">
+        {/* D1b/D9 (N-2 amendment, UX_SPEC §6.9): 3-way light/dark/system toggle, in the same card
+            family as the rest of this page. Persists to localStorage only (device preference, no
+            API call) — see ThemeToggle.tsx / themePreference.ts. */}
+        <section className={CARD}>
+          <h2 className="m-0 text-xl font-semibold text-primary">ธีมของแอป</h2>
+          <p className="m-0 mb-space-4 mt-space-2 text-sm text-secondary">เลือกให้แอปตามธีมของระบบปฏิบัติการ หรือบังคับใช้ธีมสว่าง/มืดเอง</p>
+          <ThemeToggle />
+        </section>
+
         <section className={CARD}>
           <h2 className="m-0 text-xl font-semibold text-primary">เกณฑ์สุขภาพงบประมาณ</h2>
           <p className="m-0 mt-space-2 text-sm text-secondary">เมื่อยอดใช้จ่ายหรือเงินออมของเดือนข้ามเกณฑ์ที่ตั้งไว้ แถบสถานะในหน้าภาพรวมจะเปลี่ยนสี เพื่อเตือนให้คุณรู้ทันที</p>

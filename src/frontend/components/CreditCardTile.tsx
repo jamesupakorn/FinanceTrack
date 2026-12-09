@@ -286,7 +286,7 @@ export default function CreditCardTile({
             <span className="whitespace-nowrap">{amountText}</span>{' บาท'}
           </span>
           {!isLoan && subParts.length > 0 && (
-            <span className="text-xs" data-testid="cc-tile-subline">{subParts.join(' · ')}</span>
+            <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums" data-testid="cc-tile-subline">{subParts.join(' · ')}</span>
           )}
           {loanSubline && (
             <span className="text-xs" data-testid="cc-tile-loan-subline">{loanSubline}</span>
@@ -367,7 +367,7 @@ export default function CreditCardTile({
             <span className="whitespace-nowrap">{formatCurrency(isLoan ? (card.remainingPrincipal ?? 0) : card.remainingPayable)}</span>{' บาท'}
           </span>
           {creditLimit > 0 && (
-            <span className="text-xs">
+            <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums">
               {`วงเงิน ${formatCurrency(creditLimit)} · ใช้ไป ${utilisation.toFixed(1)}% · เหลือ ${formatCurrency(card.availableCredit)}`}
             </span>
           )}

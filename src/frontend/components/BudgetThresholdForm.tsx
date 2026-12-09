@@ -132,14 +132,45 @@ function buildDraftFromValues(values: BudgetThresholds | null | undefined): Draf
 /**
  * AllocationBar — แถบ 100%-wide เดียว 4 segment ตาม UX_SPEC §9 คอมโพเนนต์ประกอบจาก primitive เดิม
  * (ไม่ใช่ C-primitive ที่ 12 — architecture-review-settings-graphite.md §Architecture findings)
- * segment "เงินออม" (derived: true) ใช้ลายทแยง repeating-linear-gradient แทนพื้นทึบ ให้ดูต่างจาก
- * 3 ช่องที่กรอกเองได้ชัดเจนโดยไม่ต้องพึ่งสีอย่างเดียว (N2 — สีอย่างเดียวไม่พอสื่อความหมาย)
+ * segment "เงินออม" (derived: true) ใช้ลายทแยง (diagonal hatch) แทนพื้นทึบ ให้ดูต่างจาก 3 ช่องที่กรอก
+ * เองได้ชัดเจนโดยไม่ต้องพึ่งสีอย่างเดียว (N2 — สีอย่างเดียวไม่พอสื่อความหมาย)
+ *
+ * D3 (gap-close, user-confirmed 2026-12-07): the hatch used to be `repeating-linear-gradient`
+ * (AC-WR-15 bans every gradient function, functional or decorative). Replaced with an SVG `<pattern>`
+ * that draws the same 135°-diagonal two-tone stripe, scaled per usage (10px tile in the bar,
+ * 4px tile in the legend swatch) — pure geometry, no gradient function anywhere.
  */
+function DiagonalHatchPattern({ id, color, tile }: { id: string; color: string; tile: number }) {
+  const stripe = tile / 2;
+  return (
+    <pattern id={id} width={tile} height={tile} patternUnits="userSpaceOnUse" patternTransform="rotate(135)">
+      <rect width={tile} height={tile} fill="var(--bg-sunken)" />
+      <rect width={stripe} height={tile} fill={color} />
+    </pattern>
+  );
+}
+
 function AllocationBar({ segments, overCap }: { segments: AllocationSegment[]; overCap: boolean }) {
   const ariaSummary = segments.map((segment) => `${segment.label} ${segment.displayPercent}%`).join(', ');
+  const derivedSegments = segments.filter((segment) => segment.derived);
 
   return (
     <div className="flex flex-col gap-space-3">
+      {/* defs-only SVG — renders nothing visible itself, just registers the hatch patterns referenced
+          below via fill="url(#...)" (one risk-free <svg> instead of N duplicated <defs>). */}
+      {derivedSegments.length > 0 && (
+        <svg width="0" height="0" className="absolute" aria-hidden="true">
+          <defs>
+            {derivedSegments.map((segment) => (
+              <DiagonalHatchPattern key={`bar-${segment.key}`} id={`budget-hatch-bar-${segment.key}`} color={segment.color} tile={10} />
+            ))}
+            {derivedSegments.map((segment) => (
+              <DiagonalHatchPattern key={`legend-${segment.key}`} id={`budget-hatch-legend-${segment.key}`} color={segment.color} tile={4} />
+            ))}
+          </defs>
+        </svg>
+      )}
+
       <div
         role="img"
         aria-label={`สัดส่วนงบประมาณ 100%: ${ariaSummary}`}
@@ -148,28 +179,28 @@ function AllocationBar({ segments, overCap }: { segments: AllocationSegment[]; o
         {segments.map((segment) => (
           <div
             key={segment.key}
-            className="h-full transition-[width] duration-base first:rounded-l-full last:rounded-r-full"
-            style={{
-              width: `${segment.widthPercent}%`,
-              background: segment.derived
-                ? `repeating-linear-gradient(135deg, ${segment.color} 0px, ${segment.color} 5px, var(--surface-3) 5px, var(--surface-3) 10px)`
-                : segment.color
-            }}
-          />
+            className="relative h-full overflow-hidden transition-[width] duration-base first:rounded-l-full last:rounded-r-full"
+            style={{ width: `${segment.widthPercent}%`, background: segment.derived ? undefined : segment.color }}
+          >
+            {segment.derived && (
+              <svg width="100%" height="100%" preserveAspectRatio="none" className="absolute inset-0">
+                <rect width="100%" height="100%" fill={`url(#budget-hatch-bar-${segment.key})`} />
+              </svg>
+            )}
+          </div>
         ))}
       </div>
 
       <div className="grid grid-cols-2 gap-x-space-4 gap-y-space-2 sm:grid-cols-4" aria-hidden="true">
         {segments.map((segment) => (
           <div key={segment.key} className="flex min-w-0 items-center gap-space-2 text-xs text-secondary">
-            <span
-              className="h-3 w-3 shrink-0 rounded-full"
-              style={{
-                background: segment.derived
-                  ? `repeating-linear-gradient(135deg, ${segment.color} 0px, ${segment.color} 2px, var(--surface-3) 2px, var(--surface-3) 4px)`
-                  : segment.color
-              }}
-            />
+            {segment.derived ? (
+              <svg width="12" height="12" className="h-3 w-3 shrink-0 rounded-full">
+                <rect width="12" height="12" fill={`url(#budget-hatch-legend-${segment.key})`} />
+              </svg>
+            ) : (
+              <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: segment.color }} />
+            )}
             <span className="truncate">{segment.label}</span>
             <span className="ml-auto font-semibold text-primary tabular-nums">{`${segment.displayPercent}%`}</span>
           </div>

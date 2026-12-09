@@ -3,115 +3,34 @@
 @tailwind utilities;
 
 /* ══════════════════════════════════════════════════════════════════════════════════════════════
-   LEGACY BRIDGE — "midnight glass" palette, retired by the Graphite redesign (UX_SPEC §3.0) but
-   kept here verbatim on purpose.
-
-   Why this block still exists: 21 `*.module.css` files not yet migrated to Tailwind read these
-   exact custom-property names (492 references total, confirmed by grep during the Foundation
-   pass's architecture review — e.g. `var(--danger-color)`, `var(--border-color)`,
-   `var(--color-primary)`, `var(--shadow-md)`). Deleting this block today would resolve every one
-   of those `var()` calls to an invalid value on every page not yet redesigned — every delete
-   button, error state, input border and primary-action fill outside the current pass would lose
-   its colour immediately, weeks before that page's own migration pass is even scheduled
-   (`spec.md` E14: "a page migrated to Tailwind sitting next to a page still on CSS Modules — both
-   must render correctly during the transition").
-
-   Deletion plan: this is a temporary bridge, not a permanent second palette. Each per-page pass
-   deletes the handful of entries here it was the last consumer of, the same incremental discipline
-   ADR-019 rule 5 already uses for `*.module.css` files themselves. When no `*.module.css` file
-   references any name below, delete this whole block.
-
-   Note — `--text-primary` / `--text-secondary` exist under this same name in the NEW token block
-   below with different hex values (this block: near-white/near-lavender; new block: neutral
-   graphite grey). The new block is declared after this one, so it wins by CSS cascade order for
-   any element that reads `var(--text-primary)` — intentional, not a bug. Both are visually close
-   enough (near-white on dark) that no unmigrated page reads as broken; see
-   `architecture-review-foundation.md`'s Validation section for the full reasoning.
-   ══════════════════════════════════════════════════════════════════════════════════════════════ */
-:root {
-  --bg-color: #03081a;
-  --bg-primary: #03081a;
-  --bg-surface: rgba(15, 18, 40, 0.92);
-  --bg-surface-alt: rgba(21, 26, 56, 0.88);
-  --surface-color: rgba(15, 18, 40, 0.92);
-  --surface-alt-color: rgba(21, 26, 56, 0.88);
-
-  --text-primary: #f8fbff;
-  --text-secondary: #c7cffc;
-  --text-light: #8e96c9;
-
-  --border-color: rgba(255, 255, 255, 0.16);
-  --border-light: rgba(255, 255, 255, 0.08);
-
-  --color-primary: #5d5bff;
-  --primary-color: #5d5bff;
-  /* --color-primary lightened just enough to clear 4.5:1 (WCAG AA) as small/normal-weight text on
-     --bg-surface — verified 5.05:1 by computing actual luminance, not eyeballed (critique 2026-08-29
-     P1). --color-primary itself stays unchanged since it's mostly used as a background/large element
-     fill elsewhere, where the ratio is already fine; use this token specifically for text links. */
-  --color-primary-text: #7574ff;
-  --secondary-color: #4df0c3;
-  --danger-color: #ff7aa2;
-  --warning-color: #facc6b;
-  --info-color: #4ecbff;
-
-  --gradient-primary: linear-gradient(135deg, #5d5bff 0%, #00d4ff 100%);
-  --gradient-secondary: linear-gradient(135deg, #4df0c3 0%, #4ecbff 100%);
-
-  --shadow-color: rgba(2, 6, 23, 0.55);
-  --shadow-sm: rgba(2, 6, 23, 0.45);
-  --shadow-medium: rgba(2, 6, 23, 0.55);
-  --shadow-md: rgba(2, 6, 23, 0.6);
-  --shadow-strong: rgba(2, 6, 23, 0.72);
-}
-
-/* ══════════════════════════════════════════════════════════════════════════════════════════════
-   GRAPHITE DESIGN TOKENS, verbatim.
+   WARM APP SURFACE DESIGN TOKENS (ADR-039 / UX_SPEC-warm-redesign.md §3).
    This is the redesign's actual palette/scale. It is the single source of truth for every
-   Tailwind-migrated surface; `tailwind.config.js` implements the colour/spacing/radius/font-family
-   subset of this same list. These CSS custom properties exist for contexts Tailwind's utility
-   classes cannot reach directly — inline styles, SVG fill/stroke, chart libraries, and anything
-   else that isn't a `className`.
+   Tailwind-migrated surface; `tailwind.config.ts` implements the colour subset of this same list
+   as `rgb(var(--…-rgb) / <alpha-value>)` so Tailwind's opacity modifiers (`bg-accent/10`, etc.)
+   keep working. These CSS custom properties also exist for contexts Tailwind's utility classes
+   cannot reach directly — inline styles, SVG fill/stroke, chart libraries, and anything else that
+   isn't a `className`.
+
+   Colour tokens are split into two blocks per the token contract (UX_SPEC §3.1 / spec Interfaces
+   §2): a light `:root` block (the default) and a `@media (prefers-color-scheme: dark) { :root }`
+   block that overrides the same custom-property names for dark. Every colour token `T` is declared
+   as both `--T-rgb` (space-separated channels, for `rgb(var(--T-rgb) / <alpha>)`) and `--T` (the
+   resolved colour), except `--accent-muted`, `--scrim` and `--elev-*`, which are full values per
+   theme (they are never used with a Tailwind alpha modifier). The legacy "midnight glass" bridge
+   block that used to precede this one (temporary fallback for unmigrated CSS Modules) was deleted
+   in D3 once its last importer moved to this token set — see `.pipeline/changes.md`.
    ══════════════════════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Non-colour tokens: identical in both themes, so declared once, outside the light/dark split. ── */
 :root {
-  /* ── §3.1 Colour — Surfaces (opaque, never rgba over a gradient) ── */
-  --bg-canvas: #0A0A0B;
-  --bg-sunken: #08080A;
-  --surface-1: #121214;
-  --surface-2: #1A1A1D;
-  --surface-3: #232327;
-
-  /* ── §3.1 Colour — Text. --text-tertiary is the dimmest text permitted anywhere (5.47:1) —
-     there is no fourth, dimmer level. This block's --text-primary/--text-secondary override the
-     legacy bridge's same-named tokens above (later wins by source order — see the note above). ── */
-  --text-primary: #F4F4F5;
-  --text-secondary: #A1A1AA;
-  --text-tertiary: #8A8A93;
-  --text-on-accent: #0A0A0B;
-
-  /* ── §3.1 Colour — Accent. Single brand accent, ≤10% of surface area (ADR-006 Decision 1). ── */
-  --accent: #D4A857;
-  --accent-muted: rgba(212, 168, 87, 0.14);
-
-  /* ── §3.1 Colour — Money semantics. Independent of --accent, so an accent-hue swap never
-     changes what a number means. ── */
-  --pos: #4ADE80;
-  --neg: #F87171;
-  --warn: #FBBF24;
-  --info: #7FB4E8;
-
-  /* ── §3.1 Colour — Structure. --border-subtle/--border-default are decorative only (below the
-     3:1 WCAG 1.4.11 floor); --border-interactive is mandatory on every input/select/checkbox/radio
-     and unfilled button boundary. ── */
-  --border-subtle: #232327;
-  --border-default: #2E2E33;
-  --border-interactive: #6E6E78;
-
-  /* ── §3.2 Typography — family. Self-hosted via next/font (pages/_app.js); the `variable` option
+  /* ── §3.2 Typography — family. Self-hosted via next/font (pages/_app.tsx); the `variable` option
      there sets these same two custom-property names, scoped to the app's root wrapper, so they
      resolve to the real self-hosted font inside the app shell and fall back to this literal stack
-     everywhere else (e.g. before that wrapper renders, or in a context outside it). ── */
-  --font-sans: 'Anuphan', 'IBM Plex Sans Thai', 'Noto Sans Thai', -apple-system,
+     everywhere else (e.g. before that wrapper renders, or in a context outside it). Noto Sans Thai
+     replaces Anuphan (UX_SPEC §3.2); the numeric stack places --font-sans right after the mono
+     face so `฿` (U+0E3F, absent from IBM Plex Mono) falls through to Noto Sans Thai, not an
+     arbitrary system face (edge case E3). ── */
+  --font-sans: 'Noto Sans Thai', 'IBM Plex Sans Thai', -apple-system,
     BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-numeric: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
 
@@ -142,20 +61,15 @@
   --gutter: clamp(1rem, 0.5rem + 2vw, 2rem);  /* 16px @ 375 → 32px @ 1024+ */
   --gap-card: var(--space-4);                  /* between cards, all viewports */
   --max-content: 1200px;                       /* a max-width cap — not a breakpoint */
+  --card-pad: clamp(1rem, 0.75rem + 1vw, 1.5rem); /* generous card padding (UX_SPEC §3.3), 16px @ 375 → 24px @ 1200 */
 
-  /* ── §3.4 Radius. 24px is retired — at this surface scale it read as soft rather than precise. ── */
-  --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  /* ── §3.4 Radius — softer scale (UX_SPEC §3.4). 24px stays retired; xs/sm/md/lg all grow versus
+     the previous Graphite scale so cards/sheets/inputs read soft rather than precise. ── */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
   --radius-full: 9999px;
-
-  /* ── §3.5 Elevation. Depth is primarily the surface step (--surface-1 → -2 → -3); shadow is
-     secondary and always neutral black — no coloured shadow, no glow, no backdrop-filter. ── */
-  --elev-0: none;
-  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.40);
-  --elev-2: 0 4px 12px rgba(0, 0, 0, 0.45);
-  --elev-3: 0 16px 40px rgba(0, 0, 0, 0.55);
 
   /* ── §3.6 Motion. No overshoot/bounce easing (ADR-006 Decision 2). Transition opacity/transform
      only — never height/width/top/left. ── */
@@ -164,9 +78,10 @@
   --dur-base: 200ms;
   --dur-slow: 280ms;
 
-  /* ── App shell geometry (shell-graphite pass) — relocated verbatim from Layout.module.css's own
-     `:global(:root)` block, per this pass's own "legacy bridge" style requirement: Layout.module.css
-     is deleted in this same commit, but 4 other already-migrated files read these exact property
+  /* ── App shell geometry (shell-graphite pass) — relocated verbatim from the `:global(:root)` block
+     that used to live in Layout's own module CSS file, per this pass's own "legacy bridge" style
+     requirement: that module CSS file is deleted in this same commit, but 4 other already-migrated
+     files read these exact property
      names via inline `var(name, fallback)` Tailwind arbitrary values, not via any CSS Module import
      (WorkspaceShell.js:524,563, MonthManager.js:421, ExpenseTable.js:851,887, IncomeTable.js:388) —
      relocating (not deleting) keeps every one of those call sites resolving to the real, intentional
@@ -184,8 +99,201 @@
   --topbar-safe-top: 125px;
 }
 
-/* ── App shell — bottom sheet "เพิ่มเติม" slide-up (shell-graphite pass). Relocated from
-   Layout.module.css's own `@keyframes sheetSlideUp` (referenced from Layout.js via a Tailwind
+/* ── §3.1 Colour — light theme (default). Every token below is also declared for dark in the
+   `@media (prefers-color-scheme: dark)` block that follows. No other block in this file assigns
+   these custom properties (AC-WR-01). All 12 contrast pairs recomputed and recorded in this
+   dispatch's UX Review (spec-warm-redesign.md §UX Review, 2026-12-07); the tightest is light
+   accent-on-canvas at 4.62:1, still above the 4.5:1 AA floor. ── */
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces (opaque, never rgba over a gradient) */
+  --bg-canvas-rgb: 251 243 236;
+  --bg-canvas: rgb(var(--bg-canvas-rgb));
+  --bg-sunken-rgb: 246 236 226;
+  --bg-sunken: rgb(var(--bg-sunken-rgb));
+  --surface-1-rgb: 255 255 255;
+  --surface-1: rgb(var(--surface-1-rgb));
+  --surface-2-rgb: 253 248 243;
+  --surface-2: rgb(var(--surface-2-rgb));
+  --surface-3-rgb: 255 255 255;
+  --surface-3: rgb(var(--surface-3-rgb));
+
+  /* Text. --text-tertiary is the dimmest text permitted anywhere — no fourth, dimmer level. */
+  --text-primary-rgb: 53 46 40;
+  --text-primary: rgb(var(--text-primary-rgb));
+  --text-secondary-rgb: 107 94 83;
+  --text-secondary: rgb(var(--text-secondary-rgb));
+  --text-tertiary-rgb: 116 102 90;
+  --text-tertiary: rgb(var(--text-tertiary-rgb));
+  --text-on-accent-rgb: 255 255 255;
+  --text-on-accent: rgb(var(--text-on-accent-rgb));
+
+  /* Accent. Single brand accent, actionable only, ≤10% of surface area (rule 1). */
+  --accent-rgb: 168 89 49;
+  --accent: rgb(var(--accent-rgb));
+  --accent-muted: rgba(168, 89, 49, 0.10);
+
+  /* Money semantics. Independent of --accent, so an accent-hue swap never changes what a number means. */
+  --pos-rgb: 31 110 84;
+  --pos: rgb(var(--pos-rgb));
+  --neg-rgb: 179 71 58;
+  --neg: rgb(var(--neg-rgb));
+  --warn-rgb: 138 97 0;
+  --warn: rgb(var(--warn-rgb));
+  --info-rgb: 47 99 144;
+  --info: rgb(var(--info-rgb));
+
+  /* Structure. --border-subtle/--border-default are decorative only (below the 3:1 WCAG 1.4.11
+     floor); --border-interactive is mandatory on every input/select/checkbox/radio and unfilled
+     button boundary. */
+  --border-subtle-rgb: 240 228 216;
+  --border-subtle: rgb(var(--border-subtle-rgb));
+  --border-default-rgb: 230 215 200;
+  --border-default: rgb(var(--border-default-rgb));
+  --border-interactive-rgb: 145 128 114;
+  --border-interactive: rgb(var(--border-interactive-rgb));
+
+  /* Scrim — the only overlay backdrop (no blur filter of any kind, see spec D3). */
+  --scrim: rgba(53, 46, 40, 0.48);
+
+  /* Elevation — soft warm shadow; depth comes from shadow because white cards on cream need it
+     (UX_SPEC §3.5). Never a coloured glow, never a blur filter. */
+  --elev-1: 0 1px 2px rgba(53, 46, 40, .06), 0 2px 8px rgba(53, 46, 40, .06);
+  --elev-2: 0 4px 16px rgba(53, 46, 40, .10);
+  --elev-3: 0 16px 40px rgba(53, 46, 40, .16);
+}
+
+/* ── §3.1 Colour — dark theme, picked automatically by the OS (`prefers-color-scheme: dark`).
+   Every role is recalibrated for contrast, never computed by inversion (rule 4). Structure-only
+   media query (N7): this swaps the token table as a whole and changes no layout. ── */
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Surfaces */
+    --bg-canvas-rgb: 34 27 22;
+    --bg-sunken-rgb: 28 22 18;
+    --surface-1-rgb: 47 38 32;
+    --surface-2-rgb: 54 43 36;
+    --surface-3-rgb: 61 49 41;
+
+    /* Text */
+    --text-primary-rgb: 243 233 222;
+    --text-secondary-rgb: 201 184 168;
+    --text-tertiary-rgb: 184 166 149;
+    --text-on-accent-rgb: 34 27 22;
+
+    /* Accent */
+    --accent-rgb: 242 153 107;
+    --accent-muted: rgba(242, 153, 107, 0.14);
+
+    /* Money semantics */
+    --pos-rgb: 91 190 151;
+    --neg-rgb: 224 138 116;
+    --warn-rgb: 232 180 90;
+    --info-rgb: 141 184 224;
+
+    /* Structure */
+    --border-subtle-rgb: 58 47 39;
+    --border-default-rgb: 74 61 51;
+    --border-interactive-rgb: 149 131 111;
+
+    /* Scrim */
+    --scrim: rgba(12, 9, 7, 0.72);
+
+    /* Elevation — depth is primarily the surface step here; shadow is secondary and neutral black. */
+    --elev-1: 0 1px 2px rgba(0, 0, 0, .40);
+    --elev-2: 0 4px 12px rgba(0, 0, 0, .45);
+    --elev-3: 0 16px 40px rgba(0, 0, 0, .55);
+  }
+}
+
+/* ── D1b (N-2 amendment, user-confirmed 2026-12-07): explicit theme override blocks, selected by
+   `data-theme` attribute instead of by `prefers-color-scheme` media query. `pages/_document.tsx`'s
+   pre-paint script sets `document.documentElement.dataset.theme` to `'light'`/`'dark'` before
+   first paint when the user has picked an explicit value via `ThemeToggle`/`themePreference.ts`;
+   this file's job is purely to restate each theme's §3.1 tokens verbatim under that attribute
+   selector so the override wins over the media query (attribute selectors on the same element
+   outrank a media-query-wrapped rule of equal specificity by source order — both blocks sit after
+   the `@media` block above). No token *values* change here (AC-WR-38) — every `--T-rgb` below is
+   copied from the corresponding light `:root` / dark `@media` block above, kept in sync by hand. ── */
+:root[data-theme='light'] {
+  /* Surfaces */
+  --bg-canvas-rgb: 251 243 236;
+  --bg-sunken-rgb: 246 236 226;
+  --surface-1-rgb: 255 255 255;
+  --surface-2-rgb: 253 248 243;
+  --surface-3-rgb: 255 255 255;
+
+  /* Text */
+  --text-primary-rgb: 53 46 40;
+  --text-secondary-rgb: 107 94 83;
+  --text-tertiary-rgb: 116 102 90;
+  --text-on-accent-rgb: 255 255 255;
+
+  /* Accent */
+  --accent-rgb: 168 89 49;
+  --accent-muted: rgba(168, 89, 49, 0.10);
+
+  /* Money semantics */
+  --pos-rgb: 31 110 84;
+  --neg-rgb: 179 71 58;
+  --warn-rgb: 138 97 0;
+  --info-rgb: 47 99 144;
+
+  /* Structure */
+  --border-subtle-rgb: 240 228 216;
+  --border-default-rgb: 230 215 200;
+  --border-interactive-rgb: 145 128 114;
+
+  /* Scrim */
+  --scrim: rgba(53, 46, 40, 0.48);
+
+  /* Elevation */
+  --elev-1: 0 1px 2px rgba(53, 46, 40, .06), 0 2px 8px rgba(53, 46, 40, .06);
+  --elev-2: 0 4px 16px rgba(53, 46, 40, .10);
+  --elev-3: 0 16px 40px rgba(53, 46, 40, .16);
+}
+
+:root[data-theme='dark'] {
+  /* Surfaces */
+  --bg-canvas-rgb: 34 27 22;
+  --bg-sunken-rgb: 28 22 18;
+  --surface-1-rgb: 47 38 32;
+  --surface-2-rgb: 54 43 36;
+  --surface-3-rgb: 61 49 41;
+
+  /* Text */
+  --text-primary-rgb: 243 233 222;
+  --text-secondary-rgb: 201 184 168;
+  --text-tertiary-rgb: 184 166 149;
+  --text-on-accent-rgb: 34 27 22;
+
+  /* Accent */
+  --accent-rgb: 242 153 107;
+  --accent-muted: rgba(242, 153, 107, 0.14);
+
+  /* Money semantics */
+  --pos-rgb: 91 190 151;
+  --neg-rgb: 224 138 116;
+  --warn-rgb: 232 180 90;
+  --info-rgb: 141 184 224;
+
+  /* Structure */
+  --border-subtle-rgb: 58 47 39;
+  --border-default-rgb: 74 61 51;
+  --border-interactive-rgb: 149 131 111;
+
+  /* Scrim */
+  --scrim: rgba(12, 9, 7, 0.72);
+
+  /* Elevation */
+  --elev-1: 0 1px 2px rgba(0, 0, 0, .40);
+  --elev-2: 0 4px 12px rgba(0, 0, 0, .45);
+  --elev-3: 0 16px 40px rgba(0, 0, 0, .55);
+}
+
+/* ── App shell — bottom sheet "เพิ่มเติม" slide-up (shell-graphite pass). Relocated from the
+   `@keyframes sheetSlideUp` that used to live in Layout's own module CSS file (referenced from Layout.js via a Tailwind
    arbitrary `animate-[...]` value, since this pass creates no new CSS Module). `prefers-reduced-
    motion` is already handled by this file's own unscoped rule further down (forces all transitions/
    animations to ~0 with `!important`) — no separate reduced-motion override needed here. ── */
@@ -212,12 +320,12 @@ html, body {
 body {
   /* Flat, opaque canvas — no gradient, no image, no background-attachment (UX_SPEC §3.0/§3.5:
      the "midnight glass" radial-gradient wash and background-attachment: fixed are retired in
-     full). Still-unmigrated pages keep their own look via the legacy bridge block above; this is
-     just the page canvas underneath them. */
+     full; the legacy bridge block that used to sit above this file's token block was deleted in
+     D3 once its last CSS-Modules importer migrated to this token set). No transition on colour
+     (UX_SPEC §3.6): a light/dark scheme switch should not animate every surface. */
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   min-height: 100vh;
-  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
 /* Animation — still consumed by Home.module.css (`.fadeIn` / entry transitions) */
@@ -226,8 +334,21 @@ body {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Touch Target Optimization for Mobile — kept: protects K1/K7 (44px targets, 16px inputs) on the
-   21 still-CSS-Modules pages, which don't yet express this via Tailwind utilities of their own. */
+/* Animation — Toast.tsx entry/exit (D3: relocated from the deleted Toast.module.css so the
+   Tailwind arbitrary `animate-[...]` value on the toast element keeps working). */
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(-14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes toastOut {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(-6px); }
+}
+
+/* Touch Target Optimization for Mobile — unscoped (no CSS Modules remain as of D3; see
+   AC-WR-13). Kept anyway as a global floor for K1/K7 (44px targets, 16px inputs) in case a
+   future surface forgets its own Tailwind sizing utility. */
 @media (max-width: 768px) {
   button, input[type="button"], input[type="submit"] {
     min-height: 44px;

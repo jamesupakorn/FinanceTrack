@@ -11,10 +11,11 @@
  * (C5 — ห้ามให้ตารางข้อมูล scroll แนวนอนบนมือถือ)
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { dailyExpenseAPI } from '../../shared/utils/frontend/apiUtils';
 import { formatCurrency, parseToNumber } from '../../shared/utils/frontend/numberUtils';
 import { showToast } from '../../shared/utils/frontend/toast';
+import { buildDraftSnapshot, isDraftRow, type DraftSnapshot } from '../../shared/utils/frontend/draftRows';
 import { Icons } from './Icons';
 import LoadingNotice from './LoadingNotice';
 import { randomBase36 } from '../../shared/utils/randomId';
@@ -41,6 +42,7 @@ interface DailyExpenseTableProps {
 
 interface ItemRowProps {
   item: DailyExpenseItem;
+  isDraft: boolean;
   onChange: (id: string, field: DailyExpenseField, value: string) => void;
   onDelete: (id: string) => void;
 }
@@ -57,6 +59,21 @@ const INPUT = `h-11 w-full rounded-sm border border-border-interactive bg-surfac
 const SELECT = `h-11 w-full rounded-sm border border-border-interactive bg-surface-2 px-space-3 text-sm text-primary outline-none ${FOCUS_RING}`;
 const REMOVE_BTN = `flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border-interactive bg-surface-2 text-neg ${FOCUS_RING}`;
 const CARD = 'rounded-md border border-border-default bg-surface-1 p-space-4 shadow-elev-1';
+
+// Draft ink (UX_SPEC §5.2, D6) — see IncomeTable.tsx for the full rationale comment.
+const draftRuleStyle = { borderLeftStyle: 'dashed' as const, borderLeftWidth: '2px', borderLeftColor: 'var(--warn)' };
+const DRAFT_CHIP = 'mt-space-2 inline-flex w-fit items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-space-2 py-[2px] text-xs font-medium text-primary';
+function DraftChip() {
+  return (
+    <span className={DRAFT_CHIP}>
+      <Icons.PencilSimple size={12} color="var(--warn)" />
+      ยังไม่ได้บันทึก
+    </span>
+  );
+}
+const dailyFieldsOf = (item: DailyExpenseItem): Record<string, unknown> => (
+  { name: item.name, amount: item.amount, frequency: item.frequency ?? '' }
+);
 
 function getMonthlyAmount(item: DailyExpenseItem): number {
   const amount = parseToNumber(item.amount);
@@ -81,12 +98,12 @@ function calcTotals(items: DailyExpenseItem[]) {
 }
 
 // md+: C5 table row. รับ item/onChange/onDelete ชุดเดียวกับ ItemRowCard — ไม่มี state ของตัวเอง
-function ItemRowTable({ item, onChange, onDelete }: ItemRowProps) {
+function ItemRowTable({ item, isDraft, onChange, onDelete }: ItemRowProps) {
   const monthlyAmt = getMonthlyAmount(item);
   const isFixed = item.category === 'fixed';
   return (
     <tr className="border-b border-border-subtle last:border-b-0" data-daily-key={item.id}>
-      <td className="p-space-3 align-middle">
+      <td className="p-space-3 align-middle" style={isDraft ? draftRuleStyle : undefined}>
         <input
           type="text"
           value={item.name}
@@ -94,6 +111,7 @@ function ItemRowTable({ item, onChange, onDelete }: ItemRowProps) {
           className={INPUT}
           placeholder="ชื่อรายการ"
         />
+        {isDraft && <DraftChip />}
       </td>
       <td className="p-space-3 align-middle">
         <input
@@ -138,11 +156,11 @@ function ItemRowTable({ item, onChange, onDelete }: ItemRowProps) {
 
 // base tier: C4/C11 card. handler ชุดเดียวกับ ItemRowTable ทุกประการ (ไม่มี state แยก, ไม่ remount
 // เวลาสลับ breakpoint เพราะ parent map ด้วย key={item.id} เดียวกันทั้งสองพาธ์)
-function ItemRowCard({ item, onChange, onDelete }: ItemRowProps) {
+function ItemRowCard({ item, isDraft, onChange, onDelete }: ItemRowProps) {
   const monthlyAmt = getMonthlyAmount(item);
   const isFixed = item.category === 'fixed';
   return (
-    <div className="min-h-14 rounded-md border border-border-default bg-surface-2 p-space-4" data-daily-key={item.id}>
+    <div className="min-h-14 rounded-md border border-border-default bg-surface-2 p-space-4" style={isDraft ? draftRuleStyle : undefined} data-daily-key={item.id}>
       <div className="flex items-center gap-space-2">
         <input
           type="text"
@@ -160,6 +178,7 @@ function ItemRowCard({ item, onChange, onDelete }: ItemRowProps) {
           <Icons.X size={16} />
         </button>
       </div>
+      {isDraft && <DraftChip />}
       <input
         type="text"
         inputMode="numeric"
@@ -190,6 +209,8 @@ function ItemRowCard({ item, onChange, onDelete }: ItemRowProps) {
 export default function DailyExpenseTable({ selectedMonth, onRegisterSave, onSaved, markDirty }: DailyExpenseTableProps) {
   const [items, setItems] = useState<DailyExpenseItem[]>([]);
   const [loading, setLoading] = useState(false);
+  // Draft ink snapshot (D6, §5.2) — see IncomeTable.tsx for the full rationale comment.
+  const draftSnapshotRef = useRef<DraftSnapshot>(new Map());
 
   const loadData = useCallback(async (isCancelled: () => boolean) => {
     if (!selectedMonth) return;
@@ -202,9 +223,11 @@ export default function DailyExpenseTable({ selectedMonth, onRegisterSave, onSav
         id: item.id || genId(),
       }));
       setItems(loaded);
+      draftSnapshotRef.current = buildDraftSnapshot(loaded, item => item.id, dailyFieldsOf);
     } catch {
       if (isCancelled()) return;
       setItems([]);
+      draftSnapshotRef.current = new Map();
     } finally {
       if (!isCancelled()) setLoading(false);
     }
@@ -222,6 +245,9 @@ export default function DailyExpenseTable({ selectedMonth, onRegisterSave, onSav
     if (!selectedMonth) return;
     try {
       await dailyExpenseAPI.save(selectedMonth, items);
+      // §5.2: retake the snapshot only after a successful save (E7) — a failed save (catch below)
+      // leaves draftSnapshotRef untouched, so rows stay draft.
+      draftSnapshotRef.current = buildDraftSnapshot(items, item => item.id, dailyFieldsOf);
       showToast('บันทึกค่าใช้จ่ายรายวันเรียบร้อยแล้ว', 'success');
       onSaved?.();
     } catch (error: unknown) {
@@ -309,7 +335,7 @@ export default function DailyExpenseTable({ selectedMonth, onRegisterSave, onSav
                 </thead>
                 <tbody>
                   {fixedItems.map(item => (
-                    <ItemRowTable key={item.id} item={item} onChange={handleChange} onDelete={handleDelete} />
+                    <ItemRowTable key={item.id} item={item} isDraft={isDraftRow(item, draftSnapshotRef.current, row => row.id, dailyFieldsOf)} onChange={handleChange} onDelete={handleDelete} />
                   ))}
                 </tbody>
               </table>
@@ -318,7 +344,7 @@ export default function DailyExpenseTable({ selectedMonth, onRegisterSave, onSav
             {/* base tier: C4/C11 cards */}
             <div className="flex flex-col gap-space-3 md:hidden">
               {fixedItems.map(item => (
-                <ItemRowCard key={item.id} item={item} onChange={handleChange} onDelete={handleDelete} />
+                <ItemRowCard key={item.id} item={item} isDraft={isDraftRow(item, draftSnapshotRef.current, row => row.id, dailyFieldsOf)} onChange={handleChange} onDelete={handleDelete} />
               ))}
             </div>
           </>
@@ -366,7 +392,7 @@ export default function DailyExpenseTable({ selectedMonth, onRegisterSave, onSav
                 </thead>
                 <tbody>
                   {miscItems.map(item => (
-                    <ItemRowTable key={item.id} item={item} onChange={handleChange} onDelete={handleDelete} />
+                    <ItemRowTable key={item.id} item={item} isDraft={isDraftRow(item, draftSnapshotRef.current, row => row.id, dailyFieldsOf)} onChange={handleChange} onDelete={handleDelete} />
                   ))}
                 </tbody>
               </table>
@@ -375,7 +401,7 @@ export default function DailyExpenseTable({ selectedMonth, onRegisterSave, onSav
             {/* base tier: C4/C11 cards */}
             <div className="flex flex-col gap-space-3 md:hidden">
               {miscItems.map(item => (
-                <ItemRowCard key={item.id} item={item} onChange={handleChange} onDelete={handleDelete} />
+                <ItemRowCard key={item.id} item={item} isDraft={isDraftRow(item, draftSnapshotRef.current, row => row.id, dailyFieldsOf)} onChange={handleChange} onDelete={handleDelete} />
               ))}
             </div>
           </>

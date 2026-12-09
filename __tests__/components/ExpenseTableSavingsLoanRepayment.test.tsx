@@ -74,13 +74,13 @@ describe('AC-SLW-30 read-only slr_ row rendering', () => {
     const rows = Array.from(document.querySelectorAll('[data-expense-key="slr_aaaaaaaaaaaaaaaaaaaaaaaa"]'));
     expect(rows.length).toBe(2); // desktop <tr> + mobile card
     rows.forEach(rowEl => {
-      expect(rowEl.textContent).toContain('🔒');
+      expect(rowEl.querySelector('svg')).not.toBeNull();
       expect(rowEl.textContent).toContain('คืนเงินกู้ (เงินออม)');
       expect(rowEl.querySelector('input')).toBeNull();
       expect(rowEl.querySelector('button[aria-label^="ลบ"]')).toBeNull();
       const status = rowEl.querySelector('[aria-label="จ่ายแล้ว (แก้ไขไม่ได้)"]');
       expect(status).not.toBeNull();
-      expect(status).toHaveTextContent('✓ จ่ายแล้ว');
+      expect(status).toHaveTextContent('จ่ายแล้ว');
       expect(status?.tagName).not.toBe('BUTTON');
     });
     expect(screen.getAllByRole('link', { name: 'ดูรายการยืมที่หน้าเงินออม →' }).length).toBe(2);

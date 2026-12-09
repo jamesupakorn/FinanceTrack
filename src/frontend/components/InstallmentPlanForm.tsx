@@ -285,7 +285,9 @@ export default function InstallmentPlanForm({
     setBackdate(null);
     setForm(createInitialForm(plan, lockedCardId, cards));
     setPreviewToken(token => token + 1);
-    const timer = setTimeout(() => firstFieldRef.current?.focus(), 40);
+    const timer = setTimeout(() => {
+      if (!dialogRef.current?.contains(document.activeElement)) firstFieldRef.current?.focus();
+    }, 40);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, plan, lockedCardId]);
@@ -570,7 +572,7 @@ export default function InstallmentPlanForm({
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-end justify-center overflow-y-auto bg-[rgba(10,10,11,0.72)] p-0 backdrop-blur-sm md:items-center md:p-space-5"
+      className="fixed inset-0 z-[110] flex items-end justify-center overflow-y-auto bg-scrim p-0 md:items-center md:p-space-5"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose?.();
@@ -665,7 +667,7 @@ export default function InstallmentPlanForm({
             <div className="flex flex-col gap-space-1">
               <label className={LABEL} htmlFor="ip-price">{loanMode ? 'ยอดเงินกู้ (บาท)' : 'ราคาสินค้า (บาท)'} <span className="text-neg">*</span></label>
               {plan && financialsLocked ? (
-                  <div className={READONLY_FIELD}><Icons.Lock size={14} className="shrink-0 opacity-70" />{formatCurrency(plan.totalPrice || 0)}</div>
+                  <div className={READONLY_FIELD}><Icons.Lock size={14} className="shrink-0 opacity-70" /><span className="font-[family-name:var(--font-numeric)] tabular-nums">{formatCurrency(plan.totalPrice || 0)}</span></div>
               ) : (
                 <input
                   id="ip-price"
