@@ -1,6 +1,8 @@
 import { render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import CreditCardForm from '../../src/frontend/components/CreditCardForm';
 import InstallmentPlanForm from '../../src/frontend/components/InstallmentPlanForm';
+import LoanForm from '../../src/frontend/components/LoanForm';
 
 const CARDS = [{ id: 'c1', name: 'บัตรทดสอบ', statementDay: 5, dueDay: 25, creditLimit: 50000 }];
 
@@ -48,6 +50,31 @@ describe('CreditCardForm — sticky footer shell', () => {
     const saving = screen.getByText('กำลังบันทึก...');
     expect(footer.contains(saving)).toBe(true);
     expect(saving.closest('button')).toBeDisabled();
+  });
+});
+
+describe('LoanForm — sticky footer shell', () => {
+  const loanCard = { id: 'loan-1', name: 'บ้าน', cardType: 'home_loan', creditLimit: 0 };
+  const plan = {
+    id: 'plan-1',
+    itemName: 'สัญญาบ้าน',
+    status: 'ongoing',
+    schedule: [{ no: 1, dueMonth: '2027-01', payment: 1000, principal: 900, interest: 100, paid: false }]
+  };
+
+  const assertLoanShell = (form: ReactElement) => {
+    const { container } = render(form);
+    assertStickyShell(panelOf(container)!);
+    expect(screen.getByRole('button', { name: 'ยกเลิก' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /บันทึกสินเชื่อ/ })).toBeInTheDocument();
+  };
+
+  it('create keeps header, scroll body and pinned footer as direct siblings', () => {
+    assertLoanShell(<LoanForm open onClose={jest.fn()} onSubmit={jest.fn()} />);
+  });
+
+  it('edit with schedule keeps header, scroll body and pinned footer as direct siblings', () => {
+    assertLoanShell(<LoanForm open card={loanCard} plan={plan} onClose={jest.fn()} onSubmit={jest.fn()} />);
   });
 });
 

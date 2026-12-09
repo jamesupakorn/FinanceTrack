@@ -34,6 +34,7 @@ import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { BP } from '../../shared/utils/frontend/breakpoints';
 import { useRevolvingCycle, type ConfirmMinimumHandler } from '../../shared/utils/frontend/useRevolvingCycle';
 import { Icons } from './Icons';
+import type { LoanInstallmentAction } from './LoanInstallmentActionDialog';
 import RevolvingBalanceSection from './RevolvingBalanceSection';
 import CardPayNextSummary from './CardPayNextSummary';
 import BillingMonthSwitcher from './BillingMonthSwitcher';
@@ -109,6 +110,7 @@ interface CreditPlanDetail {
 
 type PlanAction = (plan: CreditPlanDetail) => void;
 type InstallmentAction = (planId: string, installmentNo: number, paid: boolean, pendingKey: string) => void | Promise<void>;
+type LoanActionHandler = (planId: string, row: InstallmentScheduleRow, action: LoanInstallmentAction) => void;
 
 /**
  * S2 (dashboard-upcoming-click-to-view): การ "มาถึง" ที่รอค้างอยู่หนึ่งรายการ — querySelector เป้าหมาย,
@@ -141,6 +143,7 @@ interface CreditCardDetailProps {
   /** สินเชื่อเท่านั้น: เปิด dialog ปรับอัตราดอกเบี้ยของตารางผ่อนนี้ — หน้าเป็นเจ้าของ state ของ dialog */
   onReviseRate?: PlanAction;
   onToggleInstallment?: InstallmentAction;
+  onLoanAction?: LoanActionHandler;
   onConfirmMinimum?: ConfirmMinimumHandler;
   onRevolvingChanged?: () => void;
   /** เพิ่มทุกครั้งที่บันทึกรายจ่ายธรรมดาสำเร็จ — ให้โหลดยอด/รายการจากเซิร์ฟเวอร์ใหม่ (ไม่คำนวณฝั่ง client) */
@@ -163,6 +166,7 @@ interface PlanRowProps {
   pendingKeys: string[];
   isLoan?: boolean;
   onToggleInstallment?: InstallmentAction;
+  onLoanAction?: LoanActionHandler;
   onRename?: PlanAction;
   onEdit?: PlanAction;
   onCancel?: PlanAction;
@@ -184,6 +188,16 @@ const BTN_ADD = `inline-flex min-h-11 items-center justify-center gap-space-2 ro
 const SECTION_TITLE = 'm-0 text-lg font-semibold text-primary';
 const BADGE = 'inline-flex w-fit items-center gap-space-1 rounded-full border border-border-default bg-surface-2 px-space-2 py-[2px] text-xs font-medium text-secondary';
 
+/**
+ * จำนวนงวดทั้งหมดที่ใช้แสดงผล (ตัวหารของ "ชำระแล้ว X/N งวด" ฯลฯ) — ต้องอ่านจาก schedule.length เสมอ
+ * ไม่ใช่ plan.months ตรง ๆ: การชำระเกิน (prepayment/correction, loanPaymentMath.ts) ย่อ schedule ลง
+ * โดยไม่แก้ plan.months เดิม (เก็บไว้เป็นค่าตอนสร้างแผน) ตัวเลขจึงไม่ตรงกับตารางจริงถ้าใช้ months ตรง ๆ
+ * หลัง prepayment — schedule ไม่มี/ไม่ใช่ array (แผนเก่า) จึง fallback เป็น months (fix1 §(b))
+ */
+function totalInstallmentsOf(plan: Pick<CreditPlanDetail, 'schedule' | 'months'>): number {
+  return Array.isArray(plan.schedule) ? plan.schedule.length : Number(plan.months) || 0;
+}
+
 function describePlanInterest(plan: CreditPlanDetail): string {
   if (plan.interestMode === 'manual') {
     return `ค่าธรรมเนียม ${formatCurrency(plan.manualFeePerMonth || 0)} บาท/งวด`;
@@ -203,6 +217,7 @@ function PlanRow({
   pendingKeys,
   isLoan = false,
   onToggleInstallment,
+  onLoanAction,
   onRename,
   onEdit,
   onCancel,
@@ -237,7 +252,10 @@ function PlanRow({
 
   const schedule = Array.isArray(plan.schedule) ? plan.schedule : [];
   const nextUnpaidNo = plan.nextUnpaid?.no ?? null;
-  const isLongPlan = plan.months > LONG_PLAN_THRESHOLD;
+  // เฉพาะสินเชื่อ: การชำระเกิน/แก้ไข (loanPaymentMath.ts) ย่อ schedule ลงโดยไม่แก้ plan.months เดิม จึงต้อง
+  // อ่าน schedule.length แทน (fix1 §(b)) — ผ่อนปกติไม่มีกลไกย่อตาราง ใช้ plan.months เหมือนเดิมเพื่อไม่แตะ FR-8
+  const totalInstallments = isLoan ? (schedule.length || Number(plan.months) || 0) : plan.months;
+  const isLongPlan = totalInstallments > LONG_PLAN_THRESHOLD;
   const detailId = `plan-detail-${plan.id}`;
   const cancelled = plan.status === PLAN_STATUS.CANCELLED;
   // N-3: เคยปรับอัตราดอกเบี้ยแล้ว → server ตอบ 409 กับ PUT ที่แก้ตัวเลข จึงปิดเมนูให้ตรงกัน
@@ -262,6 +280,33 @@ function PlanRow({
     const key = `${plan.id}_${row.no}`;
     const busy = pendingKeys.includes(key);
     const disabled = busy || cancelled;
+    if (isLoan) {
+      return (
+        <div className="flex flex-wrap items-center gap-space-2">
+          {row.paid ? (
+            <button
+              type="button"
+              className={`${PAID_PILL_CLASS} ${PAID_PILL_ON_CLASS} ${FOCUS_RING}`}
+              disabled={disabled}
+              onClick={() => onLoanAction?.(plan.id, row, 'correction')}
+            >แก้ยอดชำระ</button>
+          ) : (
+            <>
+              {row.no === nextUnpaidNo ? (
+                <button
+                  type="button"
+                  className={`${PAID_PILL_CLASS} ${FOCUS_RING}`}
+                  disabled={disabled}
+                  onClick={() => onLoanAction?.(plan.id, row, 'payment')}
+                >ชำระงวด</button>
+              ) : (
+                <span className="text-xs text-tertiary">รอถึงงวดถัดไป</span>
+              )}
+            </>
+          )}
+        </div>
+      );
+    }
     return (
       <button
         type="button"
@@ -324,7 +369,7 @@ function PlanRow({
               <Icons.ChevronDown size={16} />
             </span>
           </span>
-          <span className="block text-sm font-medium text-primary">{`งวดละ ${formatCurrency(plan.monthlyPayment)} ฿ · ชำระแล้ว ${plan.installmentsPaid}/${plan.months} งวด`}</span>
+          <span className="block text-sm font-medium text-primary">{`งวดละ ${formatCurrency(plan.monthlyPayment)} ฿ · ชำระแล้ว ${plan.installmentsPaid}/${totalInstallments} งวด`}</span>
           <span aria-hidden="true" className="block h-2 overflow-hidden rounded-full bg-surface-3">
             <span className="block h-full rounded-full bg-accent transition-[width] duration-slow ease-graphite" style={{ width: `${plan.progressPercent}%` }} />
           </span>
@@ -332,7 +377,7 @@ function PlanRow({
           {cancelled && <span className={`${BADGE} border-neg/35 bg-neg/14 text-neg`}>ยกเลิกแผนแล้ว</span>}
           {!settled && plan.nextUnpaid && (
             <span className="block text-xs text-secondary">
-              {`งวดถัดไป ${plan.nextUnpaid.no}/${plan.months} · ${formatIsoDateTH(resolveCardDueDate(card, plan.nextUnpaid.dueMonth) || '')}`}
+              {`งวดถัดไป ${plan.nextUnpaid.no}/${totalInstallments} · ${formatIsoDateTH(resolveCardDueDate(card, plan.nextUnpaid.dueMonth) || '')}`}
             </span>
           )}
         </button>
@@ -345,7 +390,7 @@ function PlanRow({
 
       {open && (
         <div id={detailId} className="mt-space-2 flex flex-col gap-space-1">
-          <span className="text-xs text-secondary">{`${isLoan ? 'ยอดเงินกู้' : 'ราคารวม'} ${formatCurrency(plan.totalPrice)} ฿ · ${plan.months} งวด`}</span>
+          <span className="text-xs text-secondary">{`${isLoan ? 'ยอดเงินกู้' : 'ราคารวม'} ${formatCurrency(plan.totalPrice)} ฿ · ${totalInstallments} งวด`}</span>
           <span className="text-xs text-secondary">{`คงเหลือ ${formatCurrency(plan.remainingPayable)} ฿`}</span>
           <span className="text-xs text-secondary">{`ชำระแล้ว ${plan.progressPercent}%`}</span>
           <span className="text-xs text-secondary">{describePlanInterest(plan)}</span>
@@ -415,7 +460,7 @@ function PlanRow({
                 className={`min-h-11 flex-1 rounded-sm border border-dashed border-border-default text-sm text-secondary ${FOCUS_RING}`}
                 onClick={() => setShowAll(true)}
               >
-                {`แสดงทั้งหมด (${plan.months} งวด)`}
+                {`แสดงทั้งหมด (${totalInstallments} งวด)`}
               </button>
             </div>
           )}
@@ -441,6 +486,7 @@ export default function CreditCardDetail({
   onDeletePlan,
   onReviseRate,
   onToggleInstallment,
+  onLoanAction,
   onConfirmMinimum,
   onRevolvingChanged,
   spendRefreshKey = 0,
@@ -684,6 +730,7 @@ export default function CreditCardDetail({
       pendingKeys={pendingKeys}
       isLoan={isLoan}
       onToggleInstallment={onToggleInstallment}
+      onLoanAction={onLoanAction}
       onRename={onRenamePlan}
       onEdit={onEditPlan}
       onCancel={onCancelPlan}
@@ -753,7 +800,7 @@ export default function CreditCardDetail({
               <div className="flex min-w-0 flex-col rounded-sm bg-surface-2 p-space-2">
                 <dt className="text-xs text-tertiary">งวดคงเหลือ</dt>
                 <dd className="m-0 break-words text-sm font-semibold text-primary">
-                  {loanPlan ? `${loanPlan.installmentsRemaining ?? loanPlan.months} / ${loanPlan.months} งวด` : '-'}
+                  {loanPlan ? `${loanPlan.installmentsRemaining ?? totalInstallmentsOf(loanPlan)} / ${totalInstallmentsOf(loanPlan)} งวด` : '-'}
                 </dd>
               </div>
             </dl>

@@ -22,6 +22,7 @@ type CreditDoc = { cards: Row[]; plans: Row[]; cycles: Row[]; spendItems: Row[] 
 type Handlers = {
   cards: NextApiHandler;
   plans: NextApiHandler;
+  loanAdjustments: NextApiHandler;
   revolving: NextApiHandler;
   spendItems: NextApiHandler;
   monthlyExpense: NextApiHandler;
@@ -115,6 +116,7 @@ describe.each<Mode>(['json', 'mongo'])('loan cards — %s mode', (mode) => {
     handlers = {
       cards: require('../../../pages/api/credit-cards/index').default,
       plans: require('../../../pages/api/credit-cards/plans').default,
+      loanAdjustments: require('../../../pages/api/credit-cards/loan-adjustments').default,
       revolving: require('../../../pages/api/credit-cards/revolving').default,
       spendItems: require('../../../pages/api/credit-cards/spend-items').default,
       monthlyExpense: require('../../../pages/api/monthly_expense').default
@@ -196,12 +198,67 @@ describe.each<Mode>(['json', 'mongo'])('loan cards — %s mode', (mode) => {
     const res = await call(handlers.cards, 'POST', {
       body: { card: { name: 'บ้าน', cardType: 'home_loan', creditLimit: 90000, statementDay: 'EOM', dueDay: 5 } }
     });
-
     expect(res.status).toBe(200);
     expect(res.body.card).toMatchObject({ cardType: 'home_loan', creditLimit: 0 });
     const stored = (await readDoc()).cards;
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ cardType: 'home_loan', creditLimit: 0 });
+  });
+
+  it('creates a loan card and its server-built schedule in one write', async () => {
+    const res = await call(handlers.cards, 'POST', {
+      body: {
+        card: {
+          name: 'บ้าน',
+          cardType: 'home_loan',
+          creditLimit: 90000,
+          dueDay: 5,
+          loanPlan: {
+            itemName: 'สัญญาบ้าน',
+            totalPrice: 300000,
+            months: 120,
+            startMonth: '2026-12',
+            purchaseDate: '2026-11-15',
+            interestMode: 'calculated',
+            annualRate: 6,
+            calcMethod: 'effective'
+          }
+        }
+      }
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.card).toMatchObject({ cardType: 'home_loan', creditLimit: 0 });
+    expect(res.body.plan).toMatchObject({ cardId: res.body.card.id, itemName: 'สัญญาบ้าน', months: 120 });
+    const stored = await readDoc();
+    expect(stored.cards).toHaveLength(1);
+    expect(stored.plans).toHaveLength(1);
+    expect(stored.plans[0].cardId).toBe(stored.cards[0].id);
+  });
+
+  it('does not create a loan card when its nested schedule is invalid', async () => {
+    const res = await call(handlers.cards, 'POST', {
+      body: {
+        card: {
+          name: 'บ้าน',
+          cardType: 'home_loan',
+          loanPlan: {
+            itemName: 'สัญญาบ้าน',
+            totalPrice: 300000,
+            months: 120,
+            startMonth: '2026-12',
+            purchaseDate: '2026-11-15',
+            interestMode: 'calculated',
+            annualRate: 6,
+            calcMethod: 'flat'
+          }
+        }
+      }
+    });
+
+    expect(res.status).toBe(400);
+    expect((await readDoc()).cards).toEqual([]);
+    expect((await readDoc()).plans).toEqual([]);
   });
 
   it('E-2: POST create without cardType stores credit_card', async () => {
@@ -285,6 +342,71 @@ describe.each<Mode>(['json', 'mongo'])('loan cards — %s mode', (mode) => {
     expect(sumPayment).toBe(totalPayable);
   });
 
+  it('records an amount payment, shortens the term, and rejects an amount over payoff without mutation', async () => {
+    await seed({ cards: [makeLoan()] });
+    const created = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 300, months: 3, annualRate: 0 } }
+    });
+    const planId = created.body.plan.id;
+
+    const paid = await call(handlers.loanAdjustments, 'POST', {
+      body: { action: 'payment', planId, installmentNo: 1, amount: 250 }
+    });
+    expect(paid.status).toBe(200);
+    expect(paid.body.plan.schedule).toHaveLength(2);
+    expect(paid.body.plan.schedule[0]).toMatchObject({ payment: 250, paid: true });
+    expect(paid.body.plan.schedule[1]).toMatchObject({ payment: 50, paid: false });
+    expect(paid.body.plan.loanPaymentEvents).toHaveLength(1);
+
+    const before = await readDoc();
+    const overpaid = await call(handlers.loanAdjustments, 'POST', {
+      body: { action: 'payment', planId, installmentNo: 2, amount: 50.01 }
+    });
+    expect(overpaid.status).toBe(400);
+    expect(overpaid.body).toEqual({ error: 'amount_exceeds_payoff', payoffAmount: 50 });
+    expect((await readDoc()).plans).toEqual(before.plans);
+  });
+
+  it('keeps the original event and re-amortizes after a signed correction', async () => {
+    await seed({ cards: [makeLoan()] });
+    const created = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 300, months: 3, annualRate: 0 } }
+    });
+    const planId = created.body.plan.id;
+    await call(handlers.loanAdjustments, 'POST', {
+      body: { action: 'payment', planId, installmentNo: 1, amount: 120 }
+    });
+    const corrected = await call(handlers.loanAdjustments, 'POST', {
+      body: { action: 'correction', planId, installmentNo: 1, delta: 10 }
+    });
+
+    expect(corrected.status).toBe(200);
+    expect(corrected.body.plan.loanPaymentEvents[0]).toMatchObject({ kind: 'payment', amount: 120 });
+    expect(corrected.body.plan.loanPaymentEvents[1]).toMatchObject({ kind: 'correction', delta: 10 });
+    expect(corrected.body.plan.schedule.slice(1).map((row: Row) => row.payment)).toEqual([85, 85]);
+  });
+
+  it('previews and saves an unpaid future installment edit while keeping the final due month', async () => {
+    await seed({ cards: [makeLoan()] });
+    const created = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 300, months: 3, annualRate: 0 } }
+    });
+    const planId = created.body.plan.id;
+    const preview = await call(handlers.loanAdjustments, 'GET', {
+      query: { planId, installmentNo: '2', payment: '130' }
+    });
+    expect(preview.status).toBe(200);
+    expect(preview.body.preview.schedule.map((row: Row) => row.payment)).toEqual([100, 130, 70]);
+    const storedBeforeSave = (await readDoc()).plans[0];
+    expect((storedBeforeSave.schedule as Row[])[1].payment).toBe(100);
+
+    const saved = await call(handlers.loanAdjustments, 'POST', {
+      body: { action: 'future_edit', planId, installmentNo: 2, payment: 130 }
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.plan.schedule.at(-1).dueMonth).toBe('2027-02');
+  });
+
   it.each(['ongoing', 'completed', 'cancelled_early'])('AC-LN-09: second plan on a loan with a %s plan → 409, nothing written', async (status) => {
     await seed({ cards: [makeLoan()], plans: [makePlan(LOAN_ID, 'ip_10a000000001', { status })] });
     const res = await call(handlers.plans, 'POST', { body: { plan: LOAN_PLAN_INPUT } });
@@ -335,22 +457,164 @@ describe.each<Mode>(['json', 'mongo'])('loan cards — %s mode', (mode) => {
     expect(ok.body.plan.schedule).toHaveLength(300);
   });
 
+  // --- monthlyPaymentOverride (BR-CC-044, ADR-038, I-3) ----------------------------------------
+
+  it('AC-LPO-07: POST with a valid monthlyPaymentOverride → 200, rows 1..N-1 = X, monthlyPayment = X', async () => {
+    await seed({ cards: [makeLoan()] });
+    const res = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 1200, months: 6, annualRate: 6 }, monthlyPaymentOverride: 150 }
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.plan.monthlyPayment).toBe(150);
+    expect(res.body.plan.schedule.slice(0, 5).every((row: Row) => row.payment === 150)).toBe(true);
+    const stored = (await readDoc()).plans[0];
+    expect((stored.schedule as Row[]).slice(0, 5).every(row => row.payment === 150)).toBe(true);
+  });
+
+  it('AC-LPO-08: PUT with a valid override → 200; a later PUT with no override → back to buildSchedule', async () => {
+    await seed({ cards: [makeLoan()] });
+    const created = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 1200, months: 6, annualRate: 6 } }
+    });
+    const planId = created.body.plan.id;
+    const calculatedFirstPayment = created.body.plan.schedule[0].payment;
+
+    const overridden = await call(handlers.plans, 'PUT', {
+      body: { planId, patch: { itemName: 'บ้านหลังแรก (แก้ไข)' }, monthlyPaymentOverride: 150 }
+    });
+    expect(overridden.status).toBe(200);
+    expect(overridden.body.plan.schedule[0].payment).toBe(150);
+
+    // ต้องแตะ field การเงินอย่างน้อยหนึ่งตัวเพื่อให้ composePlan คำนวณตารางใหม่ (ไม่ใช่กิ่ง rename-only)
+    const reverted = await call(handlers.plans, 'PUT', { body: { planId, patch: { totalPrice: 1200 } } });
+    expect(reverted.status).toBe(200);
+    expect(reverted.body.plan.schedule[0].payment).toBe(calculatedFirstPayment);
+  });
+
+  it('AC-LPO-09: an override on a credit_card plan → 400, nothing written (POST and PUT)', async () => {
+    await seed({ cards: [makeCard()] });
+    const postRes = await call(handlers.plans, 'POST', {
+      body: {
+        plan: { cardId: CARD_ID, itemName: 'ทีวี', totalPrice: 1200, months: 12, startMonth: '2026-12', purchaseDate: '2026-11-15' },
+        monthlyPaymentOverride: 150
+      }
+    });
+    expect(postRes.status).toBe(400);
+    expect(postRes.body).toEqual({ error: 'monthlyPaymentOverride requires a loan card' });
+    expect((await readDoc()).plans).toEqual([]);
+
+    await seed({ cards: [makeCard()], plans: [makePlan(CARD_ID, 'ip_c0ffee000001')] });
+    const putRes = await call(handlers.plans, 'PUT', {
+      body: { planId: 'ip_c0ffee000001', patch: { itemName: 'x' }, monthlyPaymentOverride: 150 }
+    });
+    expect(putRes.status).toBe(400);
+    expect(putRes.body).toEqual({ error: 'monthlyPaymentOverride requires a loan card' });
+  });
+
+  it('AC-LPO-10: a rejected override → the mapped status/body, nothing written', async () => {
+    await seed({ cards: [makeLoan()] });
+    const before = await readDoc();
+    const res = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 1200, months: 6, annualRate: 6 }, monthlyPaymentOverride: 0 }
+    });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'amount_invalid' });
+    expect(await readDoc()).toEqual(before);
+  });
+
+  it('AC-LPO-11: PUT with only { itemName } plus an override on a plan with a paid installment → 409', async () => {
+    await seed({
+      cards: [makeLoan()],
+      plans: [makePlan(LOAN_ID, 'ip_10a000000001', {
+        months: 3,
+        schedule: [
+          { no: 1, dueMonth: '2026-12', payment: 100, principal: 100, interest: 0, paid: true, paidAt: 'n', paidSource: 'loan_payment' },
+          { no: 2, dueMonth: '2027-01', payment: 100, principal: 100, interest: 0, paid: false, paidAt: null, paidSource: null },
+          { no: 3, dueMonth: '2027-02', payment: 100, principal: 100, interest: 0, paid: false, paidAt: null, paidSource: null }
+        ]
+      })]
+    });
+    const res = await call(handlers.plans, 'PUT', {
+      body: { planId: 'ip_10a000000001', patch: { itemName: 'x' }, monthlyPaymentOverride: 150 }
+    });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'plan has paid installments', installmentsPaid: 1 });
+  });
+
+  it('AC-LPO-07 (POST, E-LPO-5 documented): N=1 loan accepts an override as a no-op', async () => {
+    await seed({ cards: [makeLoan()] });
+    const res = await call(handlers.plans, 'POST', {
+      body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 300, months: 1, annualRate: 0 }, monthlyPaymentOverride: 9999 }
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.plan.schedule).toHaveLength(1);
+    expect(res.body.plan.schedule[0].payment).toBe(300);
+  });
+
   // --- keys / due dates / rows ----------------------------------------------------------------
 
-  it('AC-LN-13: PATCH /api/monthly_expense with a 3-digit cci_ key marks row 150 paid', async () => {
+  it('AC-LN-13 (fix1 §1): PATCH /api/monthly_expense with a 3-digit cci_ key on a loan is rejected, not marked paid', async () => {
+    // The old per-row toggle used to mark a loan installment paid directly; loan payments now go
+    // through POST /api/credit-cards/loan-adjustments only — this path must reject in both
+    // directions and must not synthesize a loanPaymentEvents record.
     await seed({ cards: [makeLoan()] });
     const created = await call(handlers.plans, 'POST', { body: { plan: LOAN_PLAN_INPUT } });
     const planId: string = created.body.plan.id;
     const row150 = created.body.plan.schedule[149];
     const key = buildInstallmentRowKey(planId, 150);
     expect(key).toMatch(/_150$/);
+    const before = await readDoc();
 
     const res = await call(handlers.monthlyExpense, 'PATCH', { body: { month: row150.dueMonth, key, paid: true } });
 
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: 'loan_payment_immutable' });
+    const stored = (await readDoc()).plans[0] as Row;
+    expect((stored.schedule as Row[])[149]).toMatchObject({ no: 150, paid: false });
+    expect(stored.loanPaymentEvents ?? []).toEqual([]);
+    expect(await readDoc()).toEqual(before);
+  });
+
+  it('fix1 §1: PATCH /api/credit-cards/plans on a loan plan is rejected in both directions, never a 200 mutation', async () => {
+    await seed({ cards: [makeLoan(), makeCard()] });
+    const created = await call(handlers.plans, 'POST', { body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 300, months: 1, annualRate: 0 } } });
+    const planId: string = created.body.plan.id;
+    const before = await readDoc();
+
+    const markPaid = await call(handlers.plans, 'PATCH', { body: { planId, installmentNo: 1, paid: true } });
+    expect(markPaid.status).toBe(409);
+    expect(markPaid.body).toEqual({ error: 'loan_payment_immutable' });
+    expect(await readDoc()).toEqual(before);
+
+    // Same guard applies to a non-loan plan being driven through its own un-mark attempt only being
+    // blocked once already paid — seed an already-paid loan row directly and confirm un-mark is
+    // rejected the same way (not just mark-paid).
+    const paidPlan = { ...created.body.plan, schedule: [{ ...created.body.plan.schedule[0], paid: true, paidAt: 'x', paidSource: 'loan_payment' }] };
+    await seed({ cards: [makeLoan(), makeCard()], plans: [paidPlan] });
+    const beforeUnmark = await readDoc();
+    const unmark = await call(handlers.plans, 'PATCH', { body: { planId, installmentNo: 1, paid: false } });
+    expect(unmark.status).toBe(409);
+    expect(unmark.body).toEqual({ error: 'loan_payment_immutable' });
+    expect(await readDoc()).toEqual(beforeUnmark);
+  });
+
+  it('fix1 §1: POST /api/monthly_expense sync (legacy cci_ echo) does not toggle a loan installment', async () => {
+    await seed({ cards: [makeLoan()] });
+    const created = await call(handlers.plans, 'POST', { body: { plan: { ...LOAN_PLAN_INPUT, totalPrice: 300, months: 1, annualRate: 0 } } });
+    const planId: string = created.body.plan.id;
+    const dueMonth = created.body.plan.schedule[0].dueMonth;
+    const key = buildInstallmentRowKey(planId, 1);
+    const before = await readDoc();
+
+    const res = await call(handlers.monthlyExpense, 'POST', {
+      body: { month: dueMonth, expense_data: { [key]: { paid: true } } }
+    });
+
     expect(res.status).toBe(200);
-    const stored = (await readDoc()).plans[0].schedule as Row[];
-    expect(stored[149]).toMatchObject({ no: 150, paid: true, paidSource: 'expense_table' });
-    expect(stored.filter(row => row.paid === true)).toHaveLength(1);
+    const stored = (await readDoc()).plans[0] as Row;
+    expect((stored.schedule as Row[])[0]).toMatchObject({ no: 1, paid: false });
+    expect(stored.loanPaymentEvents ?? []).toEqual([]);
+    expect((await readDoc()).plans).toEqual(before.plans);
   });
 
   it('AC-LN-14: GET /api/credit-cards nextDueDate uses offset 0 for a loan, unchanged for a card', async () => {

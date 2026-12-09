@@ -19,7 +19,8 @@ import { useRouter } from 'next/router';
 import CreditCardDashboard from '../src/frontend/components/CreditCardDashboard';
 import CreditCardDetail from '../src/frontend/components/CreditCardDetail';
 import Layout from '../src/frontend/components/Layout';
-import CreditCardForm from '../src/frontend/components/CreditCardForm';
+import CreditCardForm, { type CreditCardFormDraft } from '../src/frontend/components/CreditCardForm';
+import LoanForm, { type LoanFormDraft, type LoanIdentityDraft } from '../src/frontend/components/LoanForm';
 import InstallmentPlanForm, {
   type PlanSubmitOptions,
   type PlanSubmitValues,
@@ -27,15 +28,20 @@ import InstallmentPlanForm, {
 } from '../src/frontend/components/InstallmentPlanForm';
 import { BackdatedPaidFailureDialog } from '../src/frontend/components/BackdatedInstallmentsDialog';
 import LoanRateRevisionDialog, { type LoanRateRevisionSaved } from '../src/frontend/components/LoanRateRevisionDialog';
+import LoanInstallmentActionDialog, {
+  type LoanInstallmentAction,
+  type LoanInstallmentActionRow
+} from '../src/frontend/components/LoanInstallmentActionDialog';
 import { Icons } from '../src/frontend/components/Icons';
 import { useSession } from '../src/frontend/contexts/SessionContext';
 import { creditCardAPI, expenseAPI, userSettingsAPI } from '../src/shared/utils/frontend/apiUtils';
 import type { BankAccount } from '../src/shared/utils/bankAccountShape';
 import { applyPaidSequentially } from '../src/shared/utils/installmentBackdate';
 import { showToast } from '../src/shared/utils/frontend/toast';
+import { getLoanActionErrorMessage } from '../src/shared/utils/frontend/loanActionErrors';
 import { formatCurrency } from '../src/shared/utils/frontend/numberUtils';
 import { formatMonthKeyTH } from '../src/shared/utils/dateUtils';
-import { addMonths, buildSchedule, getCardDueMonth, getCurrentMonthKey, isLoanCardType, PLAN_STATUS } from '../src/shared/utils/creditCardUtils';
+import { addMonths, buildSchedule, getCardDueMonth, getCurrentMonthKey, isLoanCardType, PLAN_STATUS, type CardType } from '../src/shared/utils/creditCardUtils';
 import { getTabbableElements } from '../src/shared/utils/frontend/focusTrap';
 import { useBackToClose } from '../src/shared/utils/frontend/useBackToClose';
 import AddCardExpenseSheet, {
@@ -110,6 +116,12 @@ interface ConfirmState {
   message: string;
   confirmLabel: string;
   onConfirm: () => void | Promise<void>;
+}
+
+interface LoanActionState {
+  action: LoanInstallmentAction;
+  plan: CreditPlanRecord;
+  installment: LoanInstallmentActionRow;
 }
 
 interface ConfirmDialogProps extends ConfirmState {
@@ -234,11 +246,19 @@ export default function CreditCardsPage() {
 
   const [cardFormOpen, setCardFormOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<CreditCardRecord | null>(null);
+  const [cardFormMode, setCardFormMode] = useState<'credit' | 'loan'>('credit');
+  const [creditFormDraft, setCreditFormDraft] = useState<Partial<CreditCardFormDraft>>({});
+  const [loanFormDraft, setLoanFormDraft] = useState<Partial<LoanFormDraft>>({});
+  const [sharedIdentityDraft, setSharedIdentityDraft] = useState<Partial<LoanIdentityDraft>>({});
+  const [cardFormInitialFocus, setCardFormInitialFocus] = useState<'first-field' | 'type'>('type');
+  const cardFormOpenerRef = useRef<HTMLElement | null>(null);
+  const [editingLoanPlan, setEditingLoanPlan] = useState<CreditPlanRecord | null>(null);
   const [planFormOpen, setPlanFormOpen] = useState(false);
   const [editingPlan, setEditingPlan] = useState<CreditPlanRecord | null>(null);
   const [lockedCardId, setLockedCardId] = useState<string | null>(null);
   const [rateRevisionOpen, setRateRevisionOpen] = useState(false);
   const [revisingPlan, setRevisingPlan] = useState<CreditPlanRecord | null>(null);
+  const [loanAction, setLoanAction] = useState<LoanActionState | null>(null);
   // P0-1: ระหว่างตั้งค่าสินเชื่อ ขั้น 2 → ย้อนไปแก้ข้อมูลบัตร (ขั้น 1) แล้วกลับมาขั้น 2 ของบัตรเดิม
   const [planStepBackCardId, setPlanStepBackCardId] = useState<string | null>(null);
   const [expenseFlow, setExpenseFlow] = useState<{
@@ -325,16 +345,94 @@ export default function CreditCardsPage() {
     [plans, selectedCardId]
   );
 
+  useEffect(() => {
+    if (!editingLoanPlan) return;
+    const refreshedPlan = plans.find(plan => plan.id === editingLoanPlan.id);
+    if (refreshedPlan && refreshedPlan !== editingLoanPlan) setEditingLoanPlan(refreshedPlan);
+  }, [plans, editingLoanPlan]);
+
   // ------------------------------------------------------------- card actions
 
-  const handleOpenAddCard = () => {
+  const resetCardForm = () => {
+    setCardFormOpen(false);
     setEditingCard(null);
+    setEditingLoanPlan(null);
+    setCardFormMode('credit');
+    setCreditFormDraft({});
+    setLoanFormDraft({});
+    setSharedIdentityDraft({});
+    setCardFormInitialFocus('type');
+    cardFormOpenerRef.current = null;
+  };
+
+  const handleOpenAddCard = () => {
+    cardFormOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setEditingCard(null);
+    setEditingLoanPlan(null);
+    setCardFormMode('credit');
+    setCreditFormDraft({});
+    setLoanFormDraft({});
+    setSharedIdentityDraft({});
+    setCardFormInitialFocus('type');
     setCardFormOpen(true);
   };
 
   const handleOpenEditCard = (card: CreditCardRecord) => {
+    cardFormOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setEditingCard(card);
+    setEditingLoanPlan(isLoanCardType(card.cardType)
+      ? plans.find(plan => plan.cardId === card.id && plan.status === PLAN_STATUS.ONGOING)
+        ?? plans.find(plan => plan.cardId === card.id)
+        ?? null
+      : null);
+    setCardFormMode(isLoanCardType(card.cardType) ? 'loan' : 'credit');
+    setCreditFormDraft({});
+    setLoanFormDraft({});
+    setSharedIdentityDraft({});
+    setCardFormInitialFocus('first-field');
     setCardFormOpen(true);
+  };
+
+  const handleCreditTypeChange = (
+    next: CardType,
+    snapshot: { identity: LoanIdentityDraft; own: Partial<CreditCardFormDraft> }
+  ) => {
+    if (!isLoanCardType(next)) return;
+    setCreditFormDraft(snapshot.own);
+    setSharedIdentityDraft(snapshot.identity);
+    setLoanFormDraft(previous => ({
+      ...previous,
+      ...snapshot.own,
+      ...snapshot.identity,
+      cardType: next
+    }));
+    setCardFormMode('loan');
+    setCardFormInitialFocus('type');
+  };
+
+  const handleLoanTypeChange = (
+    next: CardType,
+    snapshot: { identity: LoanIdentityDraft; own: Partial<LoanFormDraft> }
+  ) => {
+    if (isLoanCardType(next)) return;
+    setLoanFormDraft(snapshot.own);
+    setSharedIdentityDraft(snapshot.identity);
+    setCreditFormDraft(previous => ({
+      ...previous,
+      creditLimit: snapshot.own.creditLimit,
+      annualRate: snapshot.own.annualRate,
+      minPaymentPercent: snapshot.own.minPaymentPercent,
+      statementDay: snapshot.own.statementDay,
+      ...snapshot.identity,
+      cardType: next
+    }));
+    setCardFormMode('credit');
+    setCardFormInitialFocus('type');
+  };
+
+  const handleLoanInstallmentEdited = async () => {
+    showToast('ปรับค่างวดและตารางผ่อนแล้ว');
+    await loadData({ silent: true });
   };
 
   /** เปิดฟอร์มตารางผ่อน (ขั้น 2) ล็อกกับสินเชื่อใบนี้ — ใช้ทั้งตอนสร้างใหม่และปุ่ม "+ เพิ่มตารางผ่อน" ด้านหลัง tile */
@@ -361,28 +459,40 @@ export default function CreditCardsPage() {
       if (planStepBackCardId && payload.id === planStepBackCardId) {
         const backCardId = planStepBackCardId;
         if (saved) upsertCardFromServer(saved);
-        setCardFormOpen(false);
-        setEditingCard(null);
+        resetCardForm();
         setPlanStepBackCardId(null);
         openLoanPlanStep(backCardId);
         await loadData({ silent: true });
         return;
       }
 
-      // I-5: สร้างสินเชื่อใหม่ → ไปขั้น 2 (ตารางผ่อน) ต่อทันที; toast เดียวตลอดเส้นทางนี้ (D-S3-1)
+      // สร้างสินเชื่อและตารางผ่อนพร้อมกัน เมื่อใช้ฟอร์มสินเชื่อรวมขั้นตอน
       if (!payload.id && saved && isLoanCardType(saved.cardType)) {
         upsertCardFromServer(saved);
-        setCardFormOpen(false);
-        setEditingCard(null);
-        showToast('บันทึกสินเชื่อแล้ว · กรอกตารางผ่อนต่อ');
-        openLoanPlanStep(saved.id);
+        resetCardForm();
+        const submittedPlan = payload.loanPlan;
+        if (response?.plan && submittedPlan && typeof submittedPlan === 'object') {
+          const planInput = submittedPlan as Record<string, unknown>;
+          if (typeof planInput.startMonth === 'string' && typeof planInput.months === 'number') {
+            const lastMonth = addMonths(planInput.startMonth, planInput.months - 1);
+            setPlanCreatedNote(
+              `เพิ่มเข้ารายจ่ายเดือน ${formatMonthKeyTH(planInput.startMonth)} – ${formatMonthKeyTH(lastMonth)} แล้ว`
+            );
+          }
+          showToast('บันทึกสินเชื่อและตารางผ่อนแล้ว');
+        } else {
+          showToast('บันทึกสินเชื่อแล้ว · กรอกตารางผ่อนต่อ');
+          openLoanPlanStep(saved.id);
+        }
         await loadData({ silent: true });
         return;
       }
 
-      setCardFormOpen(false);
-      setEditingCard(null);
-      showToast(payload.id ? 'แก้ไขบัตรแล้ว' : 'เพิ่มบัตรแล้ว');
+      const savedLoan = isLoanCardType(editingCard?.cardType ?? payload.cardType);
+      resetCardForm();
+      showToast(payload.id
+        ? (savedLoan ? 'แก้ไขสินเชื่อแล้ว' : 'แก้ไขบัตรแล้ว')
+        : 'เพิ่มบัตรแล้ว');
       await loadData({ silent: true });
     } catch (submitError) {
       const message = (submitError as { message?: string } | null)?.message;
@@ -396,14 +506,12 @@ export default function CreditCardsPage() {
     // P0-1: ยกเลิกการแก้ไขที่เปิดจากขั้น 2 → ยังกลับไปขั้น 2 ของบัตรเดิม (E-29)
     if (planStepBackCardId) {
       const backCardId = planStepBackCardId;
-      setCardFormOpen(false);
-      setEditingCard(null);
+      resetCardForm();
       setPlanStepBackCardId(null);
       openLoanPlanStep(backCardId);
       return;
     }
-    setCardFormOpen(false);
-    setEditingCard(null);
+    resetCardForm();
   };
 
   /** P0-1: ปุ่ม "กลับไปแก้ไขข้อมูลบัตร" ในขั้น 2 — เปิดฟอร์มบัตรเป็น "แก้ไข" ของบัตรที่สร้างแล้ว ไม่ใช่สร้างใหม่ */
@@ -415,6 +523,13 @@ export default function CreditCardsPage() {
     setEditingPlan(null);
     setPlanStepBackCardId(lockedCardId);
     setEditingCard(lockedCard);
+    setEditingLoanPlan(null);
+    setCardFormMode('loan');
+    setCreditFormDraft({});
+    setLoanFormDraft({});
+    setSharedIdentityDraft({});
+    setCardFormInitialFocus('first-field');
+    cardFormOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCardFormOpen(true);
   };
 
@@ -544,11 +659,32 @@ export default function CreditCardsPage() {
     document.querySelector<HTMLElement>('[data-loan-rate-revise-trigger]')?.focus();
   };
 
+  const handleOpenLoanAction = (
+    planId: string,
+    installment: LoanInstallmentActionRow,
+    action: LoanInstallmentAction
+  ) => {
+    const plan = plans.find(item => item.id === planId);
+    if (plan) setLoanAction({ plan, installment, action });
+  };
+
+  const handleLoanActionSaved = async (_savedPlan: unknown, action: LoanInstallmentAction) => {
+    setLoanAction(null);
+    showToast(action === 'payment'
+      ? 'บันทึกยอดชำระสินเชื่อแล้ว'
+      : 'แก้ไขยอดชำระย้อนหลังแล้ว');
+    await loadData({ silent: true });
+  };
+
   const handleSubmitPlan = async (values: PlanSubmitValues, options?: PlanSubmitOptions): Promise<void> => {
     setSubmitting(true);
     try {
       if (editingPlan) {
-        await creditCardAPI.updatePlan(editingPlan.id, values);
+        await creditCardAPI.updatePlan(
+          editingPlan.id,
+          values,
+          options?.monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride: options.monthlyPaymentOverride } : undefined
+        );
         showToast('แก้ไขแผนผ่อนแล้ว');
       } else {
         if (!('startMonth' in values) || !('months' in values)) {
@@ -556,7 +692,10 @@ export default function CreditCardsPage() {
         }
         const planValues: PlanFormValues = values;
         setBackdateFailure(null);
-        const created = await creditCardAPI.createPlan(planValues);
+        const created = await creditCardAPI.createPlan(
+          planValues,
+          options?.monthlyPaymentOverride !== undefined ? { monthlyPaymentOverride: options.monthlyPaymentOverride } : undefined
+        );
         const paidNos = options?.paidInstallmentNos ?? [];
         const serverSchedule: InstallmentScheduleEntry[] = Array.isArray(created?.plan?.schedule)
           ? created.plan.schedule
@@ -639,8 +778,14 @@ export default function CreditCardsPage() {
       setLockedCardId(null);
       await loadData({ silent: true });
     } catch (submitError) {
-      const message = (submitError as { message?: string } | null)?.message;
-      showToast(message || 'บันทึกแผนผ่อนไม่สำเร็จ', 'error');
+      // BR-CC-044 / I-6: a submission that carried an override maps the server's reason code
+      // through the same Thai text as the per-row editor, instead of the raw code/message.
+      if (options?.monthlyPaymentOverride !== undefined) {
+        showToast(getLoanActionErrorMessage(submitError, 'future_edit'), 'error');
+      } else {
+        const message = (submitError as { message?: string } | null)?.message;
+        showToast(message || 'บันทึกแผนผ่อนไม่สำเร็จ', 'error');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -790,6 +935,7 @@ export default function CreditCardsPage() {
             onCancelPlan={handleCancelPlan}
             onDeletePlan={handleDeletePlan}
             onToggleInstallment={handleToggleInstallment}
+            onLoanAction={handleOpenLoanAction}
             onConfirmMinimum={handleConfirmMinimum}
             onRevolvingChanged={() => loadData({ silent: true })}
           />
@@ -815,15 +961,47 @@ export default function CreditCardsPage() {
           />
         )}
 
-        <CreditCardForm
-          open={cardFormOpen}
-          card={editingCard}
-          existingCards={cards}
-          bankAccounts={bankAccounts}
-          submitting={submitting}
-          onClose={handleCloseCardForm}
-          onSubmit={handleSubmitCard}
-        />
+        {cardFormMode === 'credit' ? (
+          <CreditCardForm
+            key="credit-card-form"
+            open={cardFormOpen}
+            card={editingCard}
+            existingCards={cards}
+            bankAccounts={bankAccounts}
+            submitting={submitting}
+            initialDraft={{ ...creditFormDraft, ...sharedIdentityDraft }}
+            initialFocus={cardFormInitialFocus}
+            returnFocusTo={cardFormOpenerRef.current}
+            onCardTypeChange={handleCreditTypeChange}
+            onClose={handleCloseCardForm}
+            onSubmit={handleSubmitCard}
+          />
+        ) : (
+          <LoanForm
+            key="loan-form"
+            open={cardFormOpen}
+            card={editingCard}
+            plan={editingLoanPlan ? {
+              id: editingLoanPlan.id,
+              itemName: editingLoanPlan.itemName,
+              status: editingLoanPlan.status || PLAN_STATUS.ONGOING,
+              schedule: Array.isArray(editingLoanPlan.schedule) ? editingLoanPlan.schedule : [],
+              nextUnpaid: editingLoanPlan.schedule?.find(row => row.paid !== true)
+                ? { no: editingLoanPlan.schedule.find(row => row.paid !== true)!.no }
+                : null
+            } : null}
+            existingCards={cards}
+            bankAccounts={bankAccounts}
+            submitting={submitting}
+            initialDraft={{ ...loanFormDraft, ...sharedIdentityDraft }}
+            initialFocus={cardFormInitialFocus}
+            returnFocusTo={cardFormOpenerRef.current}
+            onCardTypeChange={handleLoanTypeChange}
+            onClose={handleCloseCardForm}
+            onSubmit={handleSubmitCard}
+            onInstallmentEdited={handleLoanInstallmentEdited}
+          />
+        )}
 
         <AddCardExpenseSheet
           open={expenseFlow.step === 'open'}
@@ -857,6 +1035,15 @@ export default function CreditCardsPage() {
           cardName={cards.find(card => card.id === revisingPlan?.cardId)?.name}
           onClose={handleCloseReviseRate}
           onSaved={handleRateRevised}
+        />
+
+        <LoanInstallmentActionDialog
+          open={Boolean(loanAction)}
+          action={loanAction?.action ?? 'payment'}
+          plan={loanAction?.plan ?? null}
+          installment={loanAction?.installment ?? null}
+          onClose={() => setLoanAction(null)}
+          onSaved={handleLoanActionSaved}
         />
 
         <ConfirmDialog

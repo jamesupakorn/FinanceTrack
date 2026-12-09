@@ -36,6 +36,20 @@ jest.mock('../../src/frontend/components/CreditCardForm', () => ({
     </div>
   ) : null)
 }));
+jest.mock('../../src/frontend/components/LoanForm', () => ({
+  __esModule: true,
+  default: ({ open, card, onSubmit, onClose }: {
+    open: boolean;
+    card?: { id: string } | null;
+    onSubmit?: (payload: Record<string, unknown>) => void;
+    onClose?: () => void;
+  }) => (open ? (
+    <div data-testid="loan-form" data-card-id={card?.id ?? ''}>
+      <button type="button" onClick={() => onSubmit?.(card ? { id: card.id, name: 'แก้แล้ว' } : { name: 'บ้าน', cardType: 'home_loan' })}>submit-loan</button>
+      <button type="button" onClick={onClose}>close-card</button>
+    </div>
+  ) : null)
+}));
 jest.mock('../../src/frontend/components/InstallmentPlanForm', () => ({
   __esModule: true,
   default: ({ open, lockedCardId, onEditLockedCard, onClose }: {
@@ -242,9 +256,9 @@ test('P0-1: a failed save in the round trip keeps the edit open with an error to
   fireEvent.click(screen.getByRole('button', { name: 'กลับไปแก้ไขข้อมูลบัตร' }));
 
   jest.mocked(creditCardAPI.saveCard).mockRejectedValueOnce(new Error('บันทึกบัตรไม่สำเร็จ'));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-card' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-loan' })); });
   expect(showToast).toHaveBeenCalledWith('บันทึกบัตรไม่สำเร็จ', 'error');
-  expect(screen.getByTestId('card-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
+  expect(screen.getByTestId('loan-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
   expect(screen.queryByTestId('plan-form')).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'close-card' }));
@@ -258,8 +272,8 @@ test('P0-1: two back-to-back round trips always save as an edit (id present, no 
 
   for (let trip = 0; trip < 2; trip += 1) {
     fireEvent.click(screen.getByRole('button', { name: 'กลับไปแก้ไขข้อมูลบัตร' }));
-    expect(screen.getByTestId('card-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-card' })); });
+    expect(screen.getByTestId('loan-form')).toHaveAttribute('data-card-id', 'cc_loan_new');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-loan' })); });
     expect(screen.getByTestId('plan-form')).toHaveAttribute('data-locked', 'cc_loan_new');
   }
   expect(creditCardAPI.saveCard).toHaveBeenCalledTimes(2);
@@ -273,8 +287,8 @@ test('P0-1: two back-to-back round trips always save as an edit (id present, no 
   expect(screen.queryByTestId('plan-form')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /ตัวเลือกของบัตร บ้าน/, hidden: true }));
   fireEvent.click(screen.getByRole('menuitem', { name: /แก้ไขสินเชื่อ/, hidden: true }));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-card' })); });
-  expect(screen.queryByTestId('card-form')).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-loan' })); });
+  expect(screen.queryByTestId('loan-form')).toBeNull();
   expect(screen.queryByTestId('plan-form')).toBeNull();
-  expect(showToast).toHaveBeenCalledWith('แก้ไขบัตรแล้ว');
+  expect(showToast).toHaveBeenCalledWith('แก้ไขสินเชื่อแล้ว');
 });

@@ -44,6 +44,10 @@ import { showToast } from '../../shared/utils/frontend/toast';
 import { Icons } from './Icons';
 import CardTotalPaymentDialog from './CardTotalPaymentDialog';
 import CardExpenseDetailsDialog from './CardExpenseDetailsDialog';
+import LoanInstallmentActionDialog, {
+  type LoanInstallmentAction,
+  type LoanInstallmentActionRow
+} from './LoanInstallmentActionDialog';
 import type { CardTotalExpenseRow } from '../../shared/utils/backend/creditCardSync';
 import { randomInt } from '../../shared/utils/randomId';
 
@@ -69,9 +73,21 @@ interface ExpenseTableProps {
 
 interface InstallmentMetadata {
   key: string;
+  planId?: string;
   cardId: string;
   cardName: string;
   cardColor?: string;
+  cardType?: unknown;
+  itemName?: string;
+  no?: number;
+  dueMonth?: string;
+  payment?: number | string;
+}
+
+interface LoanRowActionState {
+  action: LoanInstallmentAction;
+  plan: { id: string; itemName: string };
+  installment: LoanInstallmentActionRow;
 }
 
 interface PreviousMonthUnpaid {
@@ -216,6 +232,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
   const handledFocusRef = useRef<string | null>(null);
   const [pendingPaidKeys, setPendingPaidKeys] = useState<string[]>([]);
   const [cardPayment, setCardPayment] = useState<{ key: string; month: string; paid: boolean; cycleMonth?: string; row: ExpenseRow & { breakdown: CardTotalExpenseRow['breakdown'] } } | null>(null);
+  const [loanRowAction, setLoanRowAction] = useState<LoanRowActionState | null>(null);
   const [selectedCardDetails, setSelectedCardDetails] = useState<SelectedCardDetails | null>(null);
   const cardDetailsOpenerRef = useRef<HTMLButtonElement | null>(null);
   const expenseListFallbackRef = useRef<HTMLHeadingElement | null>(null);
@@ -229,6 +246,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
   selectedMonthRef.current = selectedMonth;
   useEffect(() => {
     setCardPayment(null);
+    setLoanRowAction(null);
     setSelectedCardDetails(null);
   }, [selectedMonth]);
   const pendingPaidRef = useRef<Set<string>>(new Set());
@@ -477,6 +495,45 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
     setPendingPaidKeys(Array.from(pendingPaidRef.current));
   };
 
+  const openLoanRowAction = (item: string, paid: boolean) => {
+    const meta = installmentMeta[item];
+    if (!meta?.planId || typeof meta.no !== 'number' || !meta.dueMonth || meta.payment == null) {
+      showToast('โหลดข้อมูลสินเชื่อไม่ครบ กรุณาลองใหม่', 'error');
+      return;
+    }
+    setLoanRowAction({
+      action: paid ? 'correction' : 'payment',
+      plan: { id: meta.planId, itemName: meta.itemName || meta.cardName },
+      installment: { no: meta.no, dueMonth: meta.dueMonth, payment: meta.payment }
+    });
+  };
+
+  const refreshCardRows = async (month: string) => {
+    const data = await expenseAPI.getByMonth(month);
+    const formatted = formatExpenseData(data || {}, month);
+    if (selectedMonthRef.current === month) setEditExpense(previous => {
+      const refreshed = formatted.values as ExpenseValues;
+      const next = { ...previous };
+      Object.keys(next).filter(isCreditCardRowKey).forEach(item => { delete next[item]; });
+      Object.entries(refreshed).filter(([item]) => isCreditCardRowKey(item)).forEach(([item, row]) => { next[item] = row; });
+      return next;
+    });
+  };
+
+  const handleLoanRowActionSaved = async (_savedPlan: unknown, action: LoanInstallmentAction) => {
+    setLoanRowAction(null);
+    try {
+      if (selectedMonth) await refreshCardRows(selectedMonth);
+    } catch (error) {
+      console.error('Loan action succeeded but expense rows could not be refreshed:', error);
+      onSaved?.();
+      showToast('บันทึกแล้ว แต่โหลดรายการสินเชื่อใหม่ไม่สำเร็จ กรุณารีเฟรชหน้า', 'error');
+      return;
+    }
+    onSaved?.();
+    showToast(action === 'payment' ? 'บันทึกยอดชำระสินเชื่อแล้ว' : 'แก้ไขยอดชำระย้อนหลังแล้ว');
+  };
+
   /** สลับ paid แบบ optimistic แล้วบันทึกทันทีเฉพาะแถวนี้ (ADR-028) */
   const handleTogglePaid = async (item: string) => {
     if (!selectedMonth || pendingPaidRef.current.has(item)) return;
@@ -529,23 +586,11 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
   const confirmCardPayment = async (action?: 'full' | 'minimum') => {
     if (!cardPayment || pendingPaidRef.current.has(cardPayment.key)) return;
     const { key, month, paid, cycleMonth } = cardPayment;
-    // โหลดเฉพาะแถวบัตร (cci_/ccr_) ของเดือนนี้ใหม่ — แถวที่ผู้ใช้กำลังแก้ไม่ถูกแตะ
-    const refreshCardRows = async () => {
-      const data = await expenseAPI.getByMonth(month);
-      const formatted = formatExpenseData(data || {}, month);
-      if (selectedMonthRef.current === month) setEditExpense(previous => {
-        const refreshed = formatted.values as ExpenseValues;
-        const next = { ...previous };
-        Object.keys(next).filter(isCreditCardRowKey).forEach(item => { delete next[item]; });
-        Object.entries(refreshed).filter(([item]) => isCreditCardRowKey(item)).forEach(([item, row]) => { next[item] = row; });
-        return next;
-      });
-    };
     setPendingPaid(key, true);
     try {
       // cycleMonth = staleness guard (DP-4) — server คำนวณรอบบิลเองเสมอ
       await expenseAPI.setPaid(month, key, paid, undefined, action, cycleMonth);
-      await refreshCardRows();
+      await refreshCardRows(month);
       setCardPayment(null);
       onSaved?.();
     } catch (error) {
@@ -555,7 +600,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
         setCardPayment(null);
         showToast(failure.message || 'ข้อมูลรอบบิลของบัตรเปลี่ยนแล้ว กรุณาโหลดหน้านี้ใหม่', 'error');
         try {
-          await refreshCardRows();
+          await refreshCardRows(month);
         } catch (refreshError) {
           console.error('Error reloading credit-card rows:', refreshError);
         }
@@ -971,13 +1016,14 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
                   const isCreditCardRow = isCreditCardRowKey(item);
                   const isRepaymentRow = isSavingsLoanRepaymentRowKey(item);
                   const meta = installmentMeta[item];
+                  const isLoanRow = isLoanCardType(meta?.cardType);
                   if (isCreditCardRow) {
                     return <Fragment key={item}>
                       {item === firstCreditCardKey && <tr><td className="border-t border-dashed border-border-default p-space-3 text-xs font-medium text-tertiary" colSpan={5}>{cardGroupLabel}</td></tr>}
                       <tr className="border-b border-border-subtle bg-info/5" data-expense-key={item}>
                         <td className="p-space-3 align-middle"><span className="flex items-center gap-space-2 text-secondary" title={displayName}><span aria-hidden="true">🔒</span>{displayName}</span>{cycleCaption(row)}{meta && <div className="mt-space-1 flex flex-col gap-space-1"><span className="inline-flex w-fit items-center gap-1 rounded-full border border-info/35 bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">💳 {meta.cardName}</span><Link href={`/credits?card=${meta.cardId}`} className={`inline-flex min-h-11 items-center text-xs text-accent underline-offset-2 hover:underline ${FOCUS_RING}`}>จัดการที่หน้าบัตร & สินเชื่อ →</Link></div>}</td>
                         <td className="p-space-3 text-right align-middle"><div className="flex flex-col items-end"><span className="font-[family-name:var(--font-numeric)] tabular-nums text-secondary">{formatCurrency(row.actual)}</span>{cardDetails(item, row, meta)}</div></td><td className="p-space-3 align-middle text-secondary">{selectedAccount}</td><td className="p-space-3 align-middle text-secondary">{formatRowDueText(row, selectedMonth) || 'ไม่ระบุ'}</td>
-                        <td className="p-space-3 text-center align-middle"><button type="button" className={`mx-auto flex h-11 items-center gap-space-2 rounded-full border px-space-3 text-xs font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-2 text-secondary'}`} onClick={() => handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={paid}>{paid ? '✓ จ่ายแล้ว' : '○ ยังไม่จ่าย'}</button></td>
+                        <td className="p-space-3 text-center align-middle"><button type="button" className={`mx-auto flex h-11 items-center gap-space-2 rounded-full border px-space-3 text-xs font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-2 text-secondary'}`} onClick={() => isLoanRow ? openLoanRowAction(item, paid) : handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={isLoanRow ? undefined : paid}>{isLoanRow ? (paid ? '✓ จ่ายแล้ว · แก้ยอด' : 'บันทึกยอดชำระ') : paid ? '✓ จ่ายแล้ว' : '○ ยังไม่จ่าย'}</button></td>
                       </tr>
                     </Fragment>;
                   }
@@ -1023,13 +1069,14 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
               const isCreditCardRow = isCreditCardRowKey(item);
               const isRepaymentRow = isSavingsLoanRepaymentRowKey(item);
               const meta = installmentMeta[item];
+              const isLoanRow = isLoanCardType(meta?.cardType);
               if (isCreditCardRow) {
                 return <Fragment key={item}>{item === firstCreditCardKey && <p className="mt-space-2 text-xs font-medium text-tertiary">{cardGroupLabel}</p>}<div className={`min-h-14 rounded-md border border-info/30 bg-surface-2 p-space-4 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)] ${paid ? 'opacity-70' : ''}`} data-expense-key={item}>
                   <div className="flex items-center justify-between gap-space-2"><span className="flex items-center gap-space-2 font-medium text-secondary" title={displayName}><span aria-hidden="true">🔒</span>{displayName}</span><span className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-info/35 bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">{cardRowTypeLabel(row)}</span></div>
                   {cycleCaption(row)}
                   {meta &&<span className="mt-space-1 inline-flex w-fit items-center gap-1 text-xs text-tertiary">💳 {meta.cardName}</span>}
                   <p className="mt-space-2 font-[family-name:var(--font-numeric)] text-lg font-semibold tabular-nums text-primary">{formatCurrency(row.actual)}</p><p className="mt-space-1 text-xs text-secondary">{`ครบกำหนด ${formatRowDueText(row, selectedMonth) || 'ไม่ระบุ'} · ${selectedAccount}`}</p>
-                  <button type="button" className={`mt-space-3 flex min-h-11 w-full items-center justify-center rounded-sm border px-space-4 text-sm font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-1 text-secondary'}`} onClick={() => handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={paid}>{paid ? '✓ ชำระแล้ว' : 'ยังไม่ชำระ — แตะเพื่อยืนยัน'}</button>
+                  <button type="button" className={`mt-space-3 flex min-h-11 w-full items-center justify-center rounded-sm border px-space-4 text-sm font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-1 text-secondary'}`} onClick={() => isLoanRow ? openLoanRowAction(item, paid) : handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={isLoanRow ? undefined : paid}>{isLoanRow ? (paid ? '✓ ชำระแล้ว — แก้ยอด' : 'บันทึกยอดชำระสินเชื่อ') : paid ? '✓ ชำระแล้ว' : 'ยังไม่ชำระ — แตะเพื่อยืนยัน'}</button>
                   {cardDetails(item, row, meta)}
                   {meta && <Link href={`/credits?card=${meta.cardId}`} className={`mt-space-2 inline-flex min-h-11 items-center text-xs text-accent underline-offset-2 hover:underline ${FOCUS_RING}`}>จัดการที่หน้าบัตร & สินเชื่อ →</Link>}
                 </div></Fragment>;
@@ -1085,6 +1132,14 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
         onCancel={() => setCardPayment(null)}
         onConfirm={confirmCardPayment}
       />}
+      <LoanInstallmentActionDialog
+        open={Boolean(loanRowAction)}
+        action={loanRowAction?.action ?? 'payment'}
+        plan={loanRowAction?.plan ?? null}
+        installment={loanRowAction?.installment ?? null}
+        onClose={() => setLoanRowAction(null)}
+        onSaved={handleLoanRowActionSaved}
+      />
       {repaymentDialogOpen && selectedMonth && (
         // S5 fix (F-S5-2, same shape as S4's F-S4-3): stop onInput/onChange from bubbling into WorkspaceShell's
         // dirty-tracking container (WorkspaceShell.tsx:402). The dialog persists on its own confirm button

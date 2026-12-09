@@ -1,0 +1,532 @@
+import { addMonths, MONTH_KEY_RE, round2, toAmount } from './creditCardBasics';
+
+export type LoanPaymentEvent =
+  | {
+    id: string;
+    kind: 'payment';
+    installmentNo: number;
+    dueMonth: string;
+    amount: number;
+    recordedAt: string;
+    legacyBaseline?: true;
+  }
+  | {
+    id: string;
+    kind: 'correction';
+    paymentEventId: string;
+    delta: number;
+    recordedAt: string;
+  };
+
+export type LoanScheduleRow = {
+  no: number;
+  dueMonth: string;
+  payment: number;
+  principal: number;
+  interest: number;
+  paid?: boolean;
+  paidAt?: string | null;
+  paidSource?: string | null;
+  [key: string]: unknown;
+};
+
+type RateRevision = {
+  effectiveMonth: string;
+  previousRate: number;
+  newRate: number;
+};
+
+export type LoanMathPlan = {
+  totalPrice?: unknown;
+  months?: unknown;
+  startMonth?: unknown;
+  annualRate?: unknown;
+  schedule?: readonly unknown[];
+  rateRevisions?: unknown;
+  loanPaymentEvents?: unknown;
+  [key: string]: unknown;
+};
+
+export type LoanMathFailure =
+  | 'invalid_plan'
+  | 'invalid_schedule'
+  | 'invalid_history'
+  | 'installment_not_found'
+  | 'no_unpaid_installment'
+  | 'target_not_next'
+  | 'installment_not_paid'
+  | 'amount_invalid'
+  | 'amount_below_scheduled'
+  | 'amount_exceeds_payoff'
+  | 'correction_invalid'
+  | 'payment_would_exceed_payoff'
+  | 'paid_after_target'
+  | 'payment_closes_before_term'
+  | 'last_installment_must_payoff';
+
+export type LoanMathSuccess = {
+  schedule: LoanScheduleRow[];
+  loanPaymentEvents: LoanPaymentEvent[];
+  monthlyPayment: number;
+  totalInterest: number;
+  totalPayable: number;
+  payoffAmount: number;
+  changedPayment?: number;
+};
+
+export type LoanMathResult =
+  | { ok: true; value: LoanMathSuccess }
+  | { ok: false; reason: LoanMathFailure };
+
+type NormalizedPlan = {
+  source: LoanMathPlan;
+  totalPrice: number;
+  months: number;
+  startMonth: string;
+  annualRate: number;
+  schedule: LoanScheduleRow[];
+  revisions: RateRevision[];
+  events: LoanPaymentEvent[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readScheduleRow(value: unknown): LoanScheduleRow | null {
+  if (!isRecord(value)) return null;
+  const no = Number(value.no);
+  const dueMonth = typeof value.dueMonth === 'string' ? value.dueMonth : '';
+  const payment = typeof value.payment === 'number' || typeof value.payment === 'string' ? toAmount(value.payment) : NaN;
+  const principal = typeof value.principal === 'number' || typeof value.principal === 'string' ? toAmount(value.principal) : NaN;
+  const interest = typeof value.interest === 'number' || typeof value.interest === 'string' ? toAmount(value.interest) : NaN;
+  if (!Number.isInteger(no) || no < 1 || !MONTH_KEY_RE.test(dueMonth)) return null;
+  if (![payment, principal, interest].every(Number.isFinite)) return null;
+  return { ...value, no, dueMonth, payment: round2(payment), principal: round2(principal), interest: round2(interest) };
+}
+
+function readEvents(value: unknown): LoanPaymentEvent[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const events: LoanPaymentEvent[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.recordedAt !== 'string') return null;
+    if (raw.kind === 'payment') {
+      const installmentNo = Number(raw.installmentNo);
+      const amount = typeof raw.amount === 'number' || typeof raw.amount === 'string' ? toAmount(raw.amount) : NaN;
+      if (!Number.isInteger(installmentNo) || installmentNo < 1 || typeof raw.dueMonth !== 'string'
+        || !MONTH_KEY_RE.test(raw.dueMonth) || !Number.isFinite(amount) || amount <= 0) return null;
+      events.push({
+        id: raw.id,
+        kind: 'payment',
+        installmentNo,
+        dueMonth: raw.dueMonth,
+        amount: round2(amount),
+        recordedAt: raw.recordedAt,
+        ...(raw.legacyBaseline === true ? { legacyBaseline: true } : {})
+      });
+    } else if (raw.kind === 'correction') {
+      const delta = typeof raw.delta === 'number' || typeof raw.delta === 'string' ? toAmount(raw.delta) : NaN;
+      if (typeof raw.paymentEventId !== 'string' || !raw.paymentEventId || !Number.isFinite(delta) || delta === 0) return null;
+      events.push({ id: raw.id, kind: 'correction', paymentEventId: raw.paymentEventId, delta: round2(delta), recordedAt: raw.recordedAt });
+    } else {
+      return null;
+    }
+  }
+  return events;
+}
+
+function readRevisions(value: unknown): RateRevision[] | null {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const revisions: RateRevision[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || typeof raw.effectiveMonth !== 'string' || !MONTH_KEY_RE.test(raw.effectiveMonth)) return null;
+    const previousRate = Number(raw.previousRate);
+    const newRate = Number(raw.newRate);
+    if (![previousRate, newRate].every(rate => Number.isFinite(rate) && rate >= 0 && rate <= 100)) return null;
+    revisions.push({ effectiveMonth: raw.effectiveMonth, previousRate, newRate });
+  }
+  return revisions;
+}
+
+function normalisePlan(plan: LoanMathPlan): NormalizedPlan | LoanMathFailure {
+  const totalPrice = typeof plan.totalPrice === 'number' || typeof plan.totalPrice === 'string' ? toAmount(plan.totalPrice) : NaN;
+  const months = Number(plan.months);
+  const startMonth = typeof plan.startMonth === 'string' ? plan.startMonth : '';
+  const annualRate = typeof plan.annualRate === 'number' || typeof plan.annualRate === 'string' ? toAmount(plan.annualRate) : NaN;
+  if (!Number.isFinite(totalPrice) || totalPrice <= 0 || !Number.isInteger(months) || months < 1
+    || !MONTH_KEY_RE.test(startMonth) || !Number.isFinite(annualRate) || annualRate < 0 || annualRate > 100) {
+    return 'invalid_plan';
+  }
+  if (!Array.isArray(plan.schedule)) return 'invalid_schedule';
+  const schedule = plan.schedule.map(readScheduleRow);
+  if (schedule.some(row => row === null) || schedule.some((row, index) => row?.no !== index + 1)) return 'invalid_schedule';
+  const events = readEvents(plan.loanPaymentEvents);
+  const revisions = readRevisions(plan.rateRevisions);
+  if (!events || !revisions) return 'invalid_history';
+  return {
+    source: plan,
+    totalPrice: round2(totalPrice),
+    months,
+    startMonth,
+    annualRate,
+    schedule: schedule as LoanScheduleRow[],
+    revisions,
+    events
+  };
+}
+
+function annualRateAt(plan: NormalizedPlan, dueMonth: string): number {
+  let rate = plan.revisions[0]?.previousRate ?? plan.annualRate;
+  for (const revision of plan.revisions) {
+    if (revision.effectiveMonth <= dueMonth) rate = revision.newRate;
+  }
+  return rate;
+}
+
+function monthlyRateAt(plan: NormalizedPlan, dueMonth: string): number {
+  return annualRateAt(plan, dueMonth) / 100 / 12;
+}
+
+function paymentForRow(plan: NormalizedPlan, row: LoanScheduleRow): number | null {
+  const payments = plan.events.filter(event => event.kind === 'payment' && event.installmentNo === row.no);
+  if (payments.length > 1) return null;
+  if (!payments.length) return row.payment;
+  const payment = payments[0];
+  if (payment.kind !== 'payment') return null;
+  let amount = payment.amount;
+  for (const event of plan.events) {
+    if (event.kind === 'correction' && event.paymentEventId === payment.id) amount = round2(amount + event.delta);
+  }
+  return amount > 0 ? round2(amount) : null;
+}
+
+function replayThrough(
+  plan: NormalizedPlan,
+  throughIndex: number,
+  assumeUnpaidScheduled: boolean
+): { balance: number; paidRows: Map<number, LoanScheduleRow> } | LoanMathFailure {
+  let balance = plan.totalPrice;
+  const paidRows = new Map<number, LoanScheduleRow>();
+  for (let index = 0; index <= throughIndex; index += 1) {
+    const row = plan.schedule[index];
+    if (!row) return 'invalid_schedule';
+    const interest = round2(balance * monthlyRateAt(plan, row.dueMonth));
+    const payment = row.paid === true
+      ? paymentForRow(plan, row)
+      : assumeUnpaidScheduled ? row.payment : 0;
+    if (payment === null) return 'invalid_history';
+    const payoff = round2(balance + interest);
+    if (payment > payoff) return 'payment_would_exceed_payoff';
+    balance = Math.max(0, round2(payoff - payment));
+    if (row.paid === true) {
+      paidRows.set(row.no, {
+        ...row,
+        payment,
+        interest,
+        principal: round2(payment - interest)
+      });
+    }
+  }
+  return { balance: round2(balance), paidRows };
+}
+
+function scheduleTotals(schedule: LoanScheduleRow[], events: LoanPaymentEvent[]): LoanMathSuccess {
+  const unpaid = schedule.find(row => row.paid !== true);
+  const remainingPrincipal = round2(schedule
+    .filter(row => row.paid !== true)
+    .reduce((sum, row) => sum + row.principal, 0));
+  const payoffAmount = unpaid ? round2(remainingPrincipal + unpaid.interest) : 0;
+  return {
+    schedule,
+    loanPaymentEvents: events,
+    monthlyPayment: unpaid?.payment ?? schedule[schedule.length - 1]?.payment ?? 0,
+    totalInterest: round2(schedule.reduce((sum, row) => sum + row.interest, 0)),
+    totalPayable: round2(schedule.reduce((sum, row) => sum + row.payment, 0)),
+    payoffAmount
+  };
+}
+
+function makeTailSlots(plan: NormalizedPlan, fromNo: number, toNo: number): LoanScheduleRow[] {
+  const existing = new Map(plan.schedule.map(row => [row.no, row]));
+  const slots: LoanScheduleRow[] = [];
+  for (let no = fromNo; no <= toNo; no += 1) {
+    slots.push(existing.get(no) ?? {
+      no,
+      dueMonth: addMonths(plan.startMonth, no - 1),
+      payment: 0,
+      principal: 0,
+      interest: 0,
+      paid: false,
+      paidAt: null,
+      paidSource: null
+    });
+  }
+  return slots;
+}
+
+function amortizeTail(plan: NormalizedPlan, slots: LoanScheduleRow[], initialBalance: number): LoanScheduleRow[] {
+  if (!slots.length || initialBalance <= 0) return [];
+  const rates = slots.map(row => monthlyRateAt(plan, row.dueMonth));
+  let cumulative = 1;
+  let presentValueFactor = 0;
+  for (const rate of rates) {
+    cumulative *= 1 + rate;
+    presentValueFactor += 1 / cumulative;
+  }
+  const nominalPayment = initialBalance / presentValueFactor;
+  let balance = round2(initialBalance);
+  return slots.map((slot, index) => {
+    const interest = round2(balance * rates[index]);
+    const principal = index === slots.length - 1
+      ? balance
+      : round2(nominalPayment - interest);
+    const payment = round2(principal + interest);
+    balance = Math.max(0, round2(balance - principal));
+    return {
+      ...slot,
+      payment,
+      principal,
+      interest,
+      paid: false,
+      paidAt: null,
+      paidSource: null
+    };
+  });
+}
+
+function withPlanProjection(
+  plan: NormalizedPlan,
+  schedule: LoanScheduleRow[],
+  events: LoanPaymentEvent[],
+  paidRows?: Map<number, LoanScheduleRow>
+): LoanMathSuccess {
+  const projected = schedule.map(row => paidRows?.get(row.no) ?? row);
+  return scheduleTotals(projected, events);
+}
+
+export function getLoanPayoffAmount(plan: LoanMathPlan): number {
+  const normalized = normalisePlan(plan);
+  if (typeof normalized === 'string') return 0;
+  return scheduleTotals(normalized.schedule, normalized.events).payoffAmount;
+}
+
+export function recordLoanPayment(
+  input: LoanMathPlan,
+  installmentNo: number,
+  amountInput: unknown,
+  paymentEventId: string,
+  recordedAt: string
+): LoanMathResult {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+  const index = plan.schedule.findIndex(row => row.no === installmentNo);
+  if (index === -1) return { ok: false, reason: 'installment_not_found' };
+  const target = plan.schedule[index];
+  const nextUnpaid = plan.schedule.find(row => row.paid !== true);
+  if (!nextUnpaid) return { ok: false, reason: 'no_unpaid_installment' };
+  if (target.no !== nextUnpaid.no) return { ok: false, reason: 'target_not_next' };
+  if (plan.schedule.slice(index + 1).some(row => row.paid === true)) return { ok: false, reason: 'paid_after_target' };
+  const amount = typeof amountInput === 'number' || typeof amountInput === 'string' ? toAmount(amountInput) : NaN;
+  if (!Number.isFinite(amount) || amount <= 0 || !paymentEventId || !recordedAt) return { ok: false, reason: 'amount_invalid' };
+
+  const before = replayThrough(plan, index - 1, false);
+  if (typeof before === 'string') return { ok: false, reason: before };
+  const interest = round2(before.balance * monthlyRateAt(plan, target.dueMonth));
+  const payoff = round2(before.balance + interest);
+  const scheduled = round2(target.payment);
+  const actual = round2(amount);
+  if (actual > payoff) return { ok: false, reason: 'amount_exceeds_payoff' };
+  if (actual < scheduled && actual !== payoff) return { ok: false, reason: 'amount_below_scheduled' };
+
+  const paymentRow: LoanScheduleRow = {
+    ...target,
+    payment: actual,
+    principal: round2(actual - interest),
+    interest,
+    paid: true,
+    paidAt: recordedAt,
+    paidSource: 'loan_payment'
+  };
+  const event: LoanPaymentEvent = {
+    id: paymentEventId,
+    kind: 'payment',
+    installmentNo,
+    dueMonth: target.dueMonth,
+    amount: actual,
+    recordedAt
+  };
+  const events = [...plan.events, event];
+  const interim = [...plan.schedule.slice(0, index), paymentRow, ...plan.schedule.slice(index + 1)];
+  const nextPlan = normalisePlan({ ...input, schedule: interim, loanPaymentEvents: events });
+  if (typeof nextPlan === 'string') return { ok: false, reason: nextPlan };
+  const lastPaidIndex = nextPlan.schedule.reduce((last, row, rowIndex) => row.paid === true ? rowIndex : last, -1);
+  const replayed = replayThrough(nextPlan, lastPaidIndex, false);
+  if (typeof replayed === 'string') return { ok: false, reason: replayed };
+  const balance = round2(before.balance + interest - actual);
+
+  let schedule: LoanScheduleRow[];
+  if (balance <= 0) {
+    schedule = interim.slice(0, index + 1);
+  } else {
+    const prefix = interim.slice(0, lastPaidIndex + 1);
+    const oldTail = interim.slice(lastPaidIndex + 1);
+    if (actual === scheduled) {
+      schedule = [...prefix, ...oldTail];
+    } else {
+      let remaining = balance;
+      const tail: LoanScheduleRow[] = [];
+      for (const row of oldTail) {
+        const rowInterest = round2(remaining * monthlyRateAt(nextPlan, row.dueMonth));
+        const payoffAtRow = round2(remaining + rowInterest);
+        const payment = Math.min(round2(row.payment), payoffAtRow);
+        const principal = round2(payment - rowInterest);
+        remaining = Math.max(0, round2(remaining - principal));
+        tail.push({ ...row, payment, principal, interest: rowInterest, paid: false, paidAt: null, paidSource: null });
+        if (remaining === 0) break;
+      }
+      schedule = [...prefix, ...tail];
+    }
+  }
+  const paidRows = replayed.paidRows;
+  return { ok: true, value: { ...withPlanProjection(nextPlan, schedule, events, paidRows), changedPayment: actual } };
+}
+
+export function correctLoanPayment(
+  input: LoanMathPlan,
+  installmentNo: number,
+  deltaInput: unknown,
+  correctionEventId: string,
+  recordedAt: string,
+  legacyPaymentEventId: string
+): LoanMathResult {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+  const target = plan.schedule.find(row => row.no === installmentNo);
+  if (!target) return { ok: false, reason: 'installment_not_found' };
+  if (target.paid !== true) return { ok: false, reason: 'installment_not_paid' };
+  const delta = typeof deltaInput === 'number' || typeof deltaInput === 'string' ? toAmount(deltaInput) : NaN;
+  if (!Number.isFinite(delta) || round2(delta) === 0 || !correctionEventId || !recordedAt) {
+    return { ok: false, reason: 'correction_invalid' };
+  }
+
+  let events = [...plan.events];
+  let payment = events.find(event => event.kind === 'payment' && event.installmentNo === installmentNo);
+  if (!payment) {
+    if (!legacyPaymentEventId) return { ok: false, reason: 'invalid_history' };
+    payment = {
+      id: legacyPaymentEventId,
+      kind: 'payment',
+      installmentNo,
+      dueMonth: target.dueMonth,
+      amount: target.payment,
+      recordedAt: target.paidAt || recordedAt,
+      legacyBaseline: true
+    };
+    events.push(payment);
+  }
+  if (payment.kind !== 'payment') return { ok: false, reason: 'invalid_history' };
+  const netBefore = paymentForRow({ ...plan, events }, target);
+  if (netBefore === null || round2(netBefore + delta) <= 0) return { ok: false, reason: 'correction_invalid' };
+  events.push({ id: correctionEventId, kind: 'correction', paymentEventId: payment.id, delta: round2(delta), recordedAt });
+
+  const updatedInput = { ...input, loanPaymentEvents: events };
+  const updatedPlan = normalisePlan(updatedInput);
+  if (typeof updatedPlan === 'string') return { ok: false, reason: updatedPlan };
+  const lastPaidIndex = updatedPlan.schedule.reduce((last, row, index) => row.paid === true ? index : last, -1);
+  const replayed = replayThrough(updatedPlan, lastPaidIndex, false);
+  if (typeof replayed === 'string') return { ok: false, reason: replayed };
+
+  // fix1 §(a): replayThrough recomputes every paid row's interest/principal from a fresh running
+  // balance so it can report the correct balance *after* the correction (needed below to re-amortize
+  // the unpaid tail) — but only the corrected row itself should ever change what's displayed/stored.
+  // A later already-paid row's split is historical: it actually happened at the amount/interest it was
+  // recorded with, and must stay that way regardless of what an earlier correction implies in hindsight.
+  const prefix = updatedPlan.schedule.slice(0, lastPaidIndex + 1).map(row => (
+    row.no === installmentNo ? (replayed.paidRows.get(row.no) ?? row) : row
+  ));
+  if (replayed.balance <= 0) {
+    const schedule = prefix.filter(row => row.paid === true);
+    return { ok: true, value: withPlanProjection(updatedPlan, schedule, events) };
+  }
+  const hasExistingTail = updatedPlan.schedule.slice(lastPaidIndex + 1).some(row => row.paid !== true);
+  const finalNo = hasExistingTail
+    ? updatedPlan.schedule.length
+    : Math.max(updatedPlan.schedule.length, updatedPlan.months);
+  const tail = amortizeTail(
+    updatedPlan,
+    makeTailSlots(updatedPlan, lastPaidIndex + 2, finalNo),
+    replayed.balance
+  );
+  const schedule = [...prefix, ...tail];
+  return { ok: true, value: withPlanProjection(updatedPlan, schedule, events) };
+}
+
+/**
+ * Sets the monthly installment of a loan plan to a user-chosen amount (BR-CC-044, ADR-038).
+ * Rows 1…N-1 are driven to `paymentInput` by repeatedly applying the existing
+ * `editFutureLoanInstallment` for each row in order; row N trues up to close the balance
+ * (the same amortization tail that `editFutureLoanInstallment` already produces). This is the
+ * only algorithm used — there is no new amortization math here (ADR-038 §1).
+ */
+export function applyLoanMonthlyPaymentOverride(
+  input: LoanMathPlan,
+  paymentInput: unknown
+): LoanMathResult {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+
+  const totalRows = plan.schedule.length;
+  let current: LoanMathPlan = input;
+  let last: LoanMathResult = { ok: true, value: withPlanProjection(plan, plan.schedule, plan.events) };
+
+  for (let no = 1; no <= totalRows - 1; no += 1) {
+    const result = editFutureLoanInstallment(current, no, paymentInput);
+    if (!result.ok) return result;
+    last = result;
+    current = { ...current, schedule: result.value.schedule };
+  }
+
+  return last;
+}
+
+export function editFutureLoanInstallment(
+  input: LoanMathPlan,
+  installmentNo: number,
+  paymentInput: unknown
+): LoanMathResult {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+  const index = plan.schedule.findIndex(row => row.no === installmentNo);
+  if (index === -1) return { ok: false, reason: 'installment_not_found' };
+  if (plan.schedule[index].paid === true) return { ok: false, reason: 'installment_not_paid' };
+  if (plan.schedule.slice(index + 1).some(row => row.paid === true)) return { ok: false, reason: 'paid_after_target' };
+  const amount = typeof paymentInput === 'number' || typeof paymentInput === 'string' ? toAmount(paymentInput) : NaN;
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: 'amount_invalid' };
+
+  const before = replayThrough(plan, index - 1, true);
+  if (typeof before === 'string') return { ok: false, reason: before };
+  const target = plan.schedule[index];
+  const interest = round2(before.balance * monthlyRateAt(plan, target.dueMonth));
+  const payoff = round2(before.balance + interest);
+  const actual = round2(amount);
+  if (actual > payoff) return { ok: false, reason: 'amount_exceeds_payoff' };
+  const tailCount = plan.schedule.length - index - 1;
+  if (tailCount === 0 && actual !== payoff) return { ok: false, reason: 'last_installment_must_payoff' };
+  const balance = round2(payoff - actual);
+  if (balance <= 0 && tailCount > 0) return { ok: false, reason: 'payment_closes_before_term' };
+
+  const edited: LoanScheduleRow = {
+    ...target,
+    payment: actual,
+    principal: round2(actual - interest),
+    interest,
+    paid: false,
+    paidAt: null,
+    paidSource: null
+  };
+  const tail = amortizeTail(plan, plan.schedule.slice(index + 1), balance);
+  const schedule = [...plan.schedule.slice(0, index), edited, ...tail];
+  return { ok: true, value: { ...withPlanProjection(plan, schedule, plan.events), changedPayment: actual } };
+}

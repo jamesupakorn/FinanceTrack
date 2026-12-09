@@ -163,6 +163,48 @@ it('I-34 focusItemId focuses that row trigger once after load and reports it han
   expect(onFocusHandled).toHaveBeenCalledTimes(1);
 });
 
+it('AC-2.1 mounts with focusItemId pending and body focused -> heading takes focus while the fetch stalls', async () => {
+  jest.mocked(creditCardAPI.listSpendItems).mockReturnValue(new Promise(() => undefined) as never);
+  document.body.focus();
+  expect(document.activeElement).toBe(document.body);
+  renderList({ focusItemId: item.id });
+  await waitFor(() => expect(screen.getByRole('heading', { name: /รายการไม่ผ่อน/ })).toHaveFocus());
+});
+
+it('AC-2.2 mounts with focusItemId pending while a connected outside button has focus -> that button keeps focus', async () => {
+  jest.mocked(creditCardAPI.listSpendItems).mockReturnValue(new Promise(() => undefined) as never);
+  const outside = document.createElement('button');
+  document.body.appendChild(outside);
+  outside.focus();
+  expect(document.activeElement).toBe(outside);
+  renderList({ focusItemId: item.id });
+  expect(document.activeElement).toBe(outside);
+  outside.remove();
+});
+
+it('AC-2.4 fetch resolves without the saved item -> heading gets focus and onFocusHandled is called once', async () => {
+  const onFocusHandled = jest.fn();
+  jest.mocked(creditCardAPI.listSpendItems).mockResolvedValue(list([makeItem(9)]) as never);
+  renderList({ focusItemId: item.id, onFocusHandled });
+  await screen.findByText('รายการ9');
+  await waitFor(() => expect(screen.getByRole('heading', { name: /รายการไม่ผ่อน/ })).toHaveFocus());
+  expect(onFocusHandled).toHaveBeenCalledTimes(1);
+});
+
+it('AC-2.5 fetch rejects -> heading gets focus and onFocusHandled is called once; a later successful retry does not steal focus back to the row', async () => {
+  const onFocusHandled = jest.fn();
+  jest.mocked(creditCardAPI.listSpendItems).mockRejectedValueOnce(new Error('x'));
+  renderList({ focusItemId: item.id, onFocusHandled });
+  expect(await screen.findByRole('alert')).toHaveTextContent('โหลดรายการไม่ผ่อนไม่สำเร็จ');
+  await waitFor(() => expect(screen.getByRole('heading', { name: /รายการไม่ผ่อน/ })).toHaveFocus());
+  expect(onFocusHandled).toHaveBeenCalledTimes(1);
+  jest.mocked(creditCardAPI.listSpendItems).mockResolvedValue(list([item]) as never);
+  fireEvent.click(screen.getByRole('button', { name: 'ลองใหม่' }));
+  await screen.findByText('อาหาร');
+  expect(screen.getByRole('heading', { name: /รายการไม่ผ่อน/ })).toHaveFocus();
+  expect(onFocusHandled).toHaveBeenCalledTimes(1);
+});
+
 it('L-3 / I-33 on mobile only the first 5 rows show until "แสดงทั้งหมด"; desktop shows all', async () => {
   const many = [1, 2, 3, 4, 5, 6, 7].map(n => makeItem(n));
   jest.mocked(creditCardAPI.listSpendItems).mockResolvedValue(list(many, 2800) as never);

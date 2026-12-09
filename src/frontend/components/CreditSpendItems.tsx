@@ -5,7 +5,7 @@
  * ยอดรวมมาจาก server (totals[cardId]) ไม่คำนวณฝั่ง client
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { creditCardAPI, type CreditSpendItem } from '../../shared/utils/frontend/apiUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { formatMonthKeyTH } from '../../shared/utils/dateUtils';
@@ -70,6 +70,15 @@ export default function CreditSpendItems({
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
+  // FR-2a: ถ้า instance นี้ mount มาพร้อม focusItemId ที่รออยู่ และ focus ไม่มีที่ไปที่มีความหมาย (เช่น opener
+  // ของ instance เก่าถูกทำลายไปกับการ remount ข้ามเดือน) ให้ย้าย focus ไปที่หัวข้อ section ไว้ก่อนระหว่างรอ fetch
+  useLayoutEffect(() => {
+    if (!focusItemId) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) headingRef.current?.focus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const applyResponse = (response: { items: CreditSpendItem[]; totals: Record<string, number> }) => {
     setItems(response.items);
     setTotal(response.totals[cardId] ?? 0);
@@ -118,14 +127,21 @@ export default function CreditSpendItems({
 
   useEffect(() => {
     if (!focusItemId || loading || focusedItemRef.current === focusItemId) return;
-    if (!items.some(item => item.id === focusItemId)) return;
+    // FR-2b: โหลดไม่สำเร็จ หรือแถวที่จะ focus หายไปจาก list ที่โหลดใหม่ (ลบไปแล้ว/ไม่ตรง) — ไปที่หัวข้อ section
+    // แทน และเคลียร์ focusItemId ของ parent ทันทีหนึ่งครั้ง ไม่ให้ retry ครั้งหลังมาแย่ง focus ไปที่แถวย้อนหลัง
+    if (loadError || !items.some(item => item.id === focusItemId)) {
+      focusedItemRef.current = focusItemId;
+      headingRef.current?.focus();
+      onFocusHandled?.();
+      return;
+    }
     focusedItemRef.current = focusItemId;
     setShowAll(true);
     // รอให้แถวที่อาจถูกซ่อนไว้ (มือถือ >5 แถว) render ก่อนค่อย focus
     requestAnimationFrame(() => { triggerFor(focusItemId)?.focus(); });
     onFocusHandled?.();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusItemId, items, loading]);
+  }, [focusItemId, items, loading, loadError]);
 
   const confirmDelete = async (target: CreditSpendItem) => {
     if (busyRef.current) return;
