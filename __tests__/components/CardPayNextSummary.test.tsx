@@ -69,7 +69,7 @@ describe('CardPayNextSummary cashback states (moved from RevolvingBalanceSection
 
   it('paid full then cashback on a still-positive month shows the settled panel with the net amount', () => {
     renderSummary([{ month: JAN, newSpend: 1000, cashbackAmount: 100, paymentAction: 'full' }]);
-    expect(screen.getByText('✓ จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว 900.00 ฿')).toBeInTheDocument();
+    expect(screen.getByText('จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว 900.00 ฿')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ยกเลิกการชำระยอดหมุนเวียน' })).toBeInTheDocument();
   });
 
@@ -84,7 +84,7 @@ describe('CardPayNextSummary cashback states (moved from RevolvingBalanceSection
 
   it('a zero month without cashback and a stored full still shows the settled panel as before', () => {
     renderSummary([{ month: JAN, newSpend: 0, paymentAction: 'full' }]);
-    expect(screen.getByText('✓ จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว 0.00 ฿')).toBeInTheDocument();
+    expect(screen.getByText('จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว 0.00 ฿')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ยกเลิกการชำระยอดหมุนเวียน' })).toBeInTheDocument();
     expect(screen.queryByText(/แคชแบคหักยอดหมุนเวียนเดือนนี้หมดพอดี/)).not.toBeInTheDocument();
   });
@@ -159,7 +159,7 @@ describe('CardPayNextSummary hero and states', () => {
     expect(screen.queryByText('ยอดรวมบัตรที่ต้องเตรียมจ่าย')).not.toBeInTheDocument();
     expect(screen.getByText('1,300.00 ฿')).toBeInTheDocument();
     expect(screen.getByText('ยอดรวมของรอบนี้ ไม่ใช่ยอดคงเหลือหลังชำระ')).toBeInTheDocument();
-    expect(screen.getByText('✓ จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว 1,000.00 ฿')).toBeInTheDocument();
+    expect(screen.getByText('จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว 1,000.00 ฿')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ยกเลิกการชำระยอดหมุนเวียน' })).toBeInTheDocument();
   });
 

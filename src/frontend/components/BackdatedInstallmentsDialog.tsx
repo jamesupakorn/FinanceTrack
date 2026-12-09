@@ -15,7 +15,7 @@ import {
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
 const CANCEL_BUTTON = `min-h-11 rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-medium text-primary disabled:opacity-60 ${FOCUS_RING}`;
 const PRIMARY_BUTTON = `min-h-11 rounded-sm bg-accent px-space-5 text-sm font-semibold text-on-accent disabled:opacity-60 ${FOCUS_RING}`;
-const OVERLAY = 'fixed inset-0 z-[120] flex items-end justify-center overflow-y-auto bg-[rgba(10,10,11,0.72)] p-0 backdrop-blur-sm md:items-center md:p-space-5';
+const OVERLAY = 'fixed inset-0 z-[120] flex items-end justify-center overflow-y-auto bg-scrim p-0 md:items-center md:p-space-5';
 const PANEL = 'flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-lg bg-surface-3 shadow-elev-3 md:max-h-[85vh] md:rounded-lg';
 const SELECT_ALL_BUTTON = `min-h-11 self-start rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-medium text-primary disabled:opacity-60 ${FOCUS_RING}`;
 
@@ -182,7 +182,7 @@ export default function BackdatedInstallmentsDialog({
               const labelId = `backdated-installment-${row.no}-label`;
               return (
                 <div key={row.no} className="grid grid-cols-1 gap-space-2 md:grid-cols-[1fr_240px] md:items-center">
-                  <p id={labelId} className="m-0 text-sm text-primary">
+                  <p id={labelId} className="m-0 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-primary">
                     {`งวด ${row.no}/${months} · ${formatMonthKeyTH(row.dueMonth)} · ${formatCurrency(row.payment)} บาท`}
                   </p>
                   <button

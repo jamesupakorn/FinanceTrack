@@ -527,7 +527,7 @@ export default function ReportsPage() {
 
       {reportMonthModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(10,10,11,0.72)] p-space-4 md:items-center"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-scrim p-space-4 md:items-center"
           role="presentation"
           onMouseDown={(event) => { if (event.target === event.currentTarget) setReportMonthModalOpen(false); }}
         >

@@ -15,6 +15,7 @@ import { averagePercent } from '../../shared/utils/investmentUtils';
 import { compareListValues, matchesListQuery } from '../../shared/utils/frontend/listView';
 import { useListProjection } from '../../shared/utils/frontend/useListProjection';
 import { showToast } from '../../shared/utils/frontend/toast';
+import { buildDraftSnapshot, isDraftRow, type DraftSnapshot } from '../../shared/utils/frontend/draftRows';
 import { Icons } from './Icons';
 import LoadingNotice from './LoadingNotice';
 import ListToolbar from './ListToolbar';
@@ -51,6 +52,23 @@ const REMOVE_BTN = `flex h-11 w-11 shrink-0 items-center justify-center rounded-
 const CARD = 'rounded-md border border-border-default bg-surface-1 p-space-4 shadow-elev-1';
 const BTN_SECONDARY = `min-h-11 rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-medium text-secondary ${FOCUS_RING} disabled:opacity-50`;
 
+// Draft ink (UX_SPEC §5.2, D6) — see IncomeTable.tsx for the full rationale comment.
+const draftRuleStyle = { borderLeftStyle: 'dashed' as const, borderLeftWidth: '2px', borderLeftColor: 'var(--warn)' };
+const DRAFT_CHIP = 'mt-space-2 inline-flex w-fit items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-space-2 py-[2px] text-xs font-medium text-primary';
+function DraftChip() {
+  return (
+    <span className={DRAFT_CHIP}>
+      <Icons.PencilSimple size={12} color="var(--warn)" />
+      ยังไม่ได้บันทึก
+    </span>
+  );
+}
+// amount is derived from percent × baseAmount (recalcAmounts), not independently typed by the
+// user, so only name/percent are the editable signature (percent changing already moves amount).
+const investmentFieldsOf = (item: InvestmentItem): Record<string, unknown> => (
+  { name: item.name, percent: item.percent }
+);
+
 // InvestmentTable: แสดงและแก้ไขรายการลงทุนในแต่ละเดือน
 export default function InvestmentTable({ selectedMonth, onDataChange, onRegisterSave, onSaved, markDirty }: InvestmentTableProps) {
   const [baseAmount, setBaseAmount] = useState('');
@@ -62,6 +80,8 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
   const [retryTick, setRetryTick] = useState(0);
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const [criteria, setCriteria] = useListCriteria('investment-entries');
+  // Draft ink snapshot (D6, §5.2) — see IncomeTable.tsx for the full rationale comment.
+  const draftSnapshotRef = useRef<DraftSnapshot>(new Map());
 
   const handleAmountInputFocus = (event: FocusEvent<HTMLInputElement>) => {
     event.target.select();
@@ -135,6 +155,9 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
     try {
       const result = await investmentAPI.saveList(selectedMonth, investments);
       if (result) {
+        // §5.2: retake the snapshot only after a successful save (E7) — a failed save (the
+        // `showToast('บันทึกไม่สำเร็จ', ...)` branches below) leaves draftSnapshotRef untouched.
+        draftSnapshotRef.current = buildDraftSnapshot(investments, item => item.id, investmentFieldsOf);
         if (typeof onDataChange === 'function') onDataChange();
         showToast('บันทึกสำเร็จ');
         refreshProjection.current();
@@ -162,6 +185,7 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
       setInvestments([]);
       setLoading(false);
       setLoadError(false);
+      draftSnapshotRef.current = new Map();
       return undefined;
     }
     let cancelled = false;
@@ -173,8 +197,13 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
         const data = await investmentAPI.getByMonth(selectedMonth);
         if (cancelled) return;
         if (Array.isArray(data) && data.length > 0) {
-          setInvestments(data.map((item: InvestmentItem) => ({ ...item, id: item.id || genId() })));
+          const loaded = data.map((item: InvestmentItem) => ({ ...item, id: item.id || genId() }));
+          setInvestments(loaded);
+          draftSnapshotRef.current = buildDraftSnapshot(loaded, item => item.id, investmentFieldsOf);
         } else {
+          // ไม่มีข้อมูลที่บันทึกแล้วของเดือนนี้ — แถวที่ seed จากเดือนก่อนหน้าเป็นแถวใหม่ทั้งหมดสำหรับเดือนนี้
+          // (ยังไม่มี id ตรงกับอะไรใน snapshot) จึงเว้น snapshot ไว้ว่างโดยตั้งใจ ให้ทุกแถวเป็น draft (§5.2)
+          draftSnapshotRef.current = new Map();
           const allData = await investmentAPI.getAll();
           if (cancelled) return;
           const months = Object.keys(allData).filter(month => month !== selectedMonth).sort();
@@ -195,6 +224,7 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
         console.error('Error loading investment data:', error);
         if (!cancelled) {
           setInvestments([]);
+          draftSnapshotRef.current = new Map();
           // โหลดล้มเหลวไม่ใช่ "ยังไม่มีรายการ" — แจ้งผู้ใช้และให้ลองใหม่ ไม่แสดงสถานะว่างสำเร็จ
           setLoadError(true);
         }
@@ -297,15 +327,18 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
                 </tr>
               </thead>
               <tbody>
-                {visibleInvestments.map((item) => (
+                {visibleInvestments.map((item) => {
+                  const isDraft = isDraftRow(item, draftSnapshotRef.current, row => row.id, investmentFieldsOf);
+                  return (
                   <tr key={item.id} data-investment-id={item.id} className="border-b border-border-subtle last:border-b-0">
-                    <td className="p-space-3 align-middle">
+                    <td className="p-space-3 align-middle" style={isDraft ? draftRuleStyle : undefined}>
                       <input
                         type="text"
                         value={item.name}
                         onChange={event => updateField(item.id, 'name', event.target.value)}
                         className={INPUT}
                       />
+                      {isDraft && <DraftChip />}
                     </td>
                     <td className="p-space-3 align-middle">
                       <input
@@ -332,15 +365,18 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           {/* base tier: C4/C11 cards */}
           <div className="flex flex-col gap-space-3 md:hidden">
-            {visibleInvestments.map((item) => (
-              <div className="min-h-14 rounded-md border border-border-default bg-surface-2 p-space-4" key={item.id} data-investment-id={item.id}>
+            {visibleInvestments.map((item) => {
+              const isDraft = isDraftRow(item, draftSnapshotRef.current, row => row.id, investmentFieldsOf);
+              return (
+              <div className="min-h-14 rounded-md border border-border-default bg-surface-2 p-space-4" style={isDraft ? draftRuleStyle : undefined} key={item.id} data-investment-id={item.id}>
                 <div className="flex items-center gap-space-2">
                   <input
                     type="text"
@@ -373,8 +409,10 @@ export default function InvestmentTable({ selectedMonth, onDataChange, onRegiste
                     {formatCurrency(item.amount)}
                   </span>
                 </div>
+                {isDraft && <DraftChip />}
               </div>
-            ))}
+              );
+            })}
           </div>
         </>
       ) : (

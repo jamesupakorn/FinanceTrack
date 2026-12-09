@@ -28,7 +28,7 @@ const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:
 const CANCEL_BUTTON = `min-h-11 rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-medium text-primary disabled:opacity-60 ${FOCUS_RING}`;
 const PRIMARY_BUTTON = `min-h-11 rounded-sm bg-accent px-space-5 text-sm font-semibold text-on-accent disabled:opacity-60 ${FOCUS_RING}`;
 const FIELD = `min-h-11 w-full rounded-sm border border-border-interactive bg-surface-1 px-space-3 text-sm text-primary disabled:opacity-60 ${FOCUS_RING}`;
-const OVERLAY = 'fixed inset-0 z-[110] flex items-end justify-center overflow-y-auto bg-[rgba(10,10,11,0.72)] p-0 backdrop-blur-sm md:items-center md:p-space-5';
+const OVERLAY = 'fixed inset-0 z-[110] flex items-end justify-center overflow-y-auto bg-scrim p-0 md:items-center md:p-space-5';
 const PANEL = 'flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-lg bg-surface-3 shadow-elev-3 md:max-h-[85vh] md:max-w-md md:rounded-lg';
 const RADIO_OPTION = `flex min-h-11 w-full flex-col items-start gap-[2px] rounded-sm border border-border-interactive bg-surface-2 px-space-3 py-space-2 text-left text-sm font-medium text-secondary transition-colors duration-fast ease-graphite ${FOCUS_RING}`;
 const RADIO_OPTION_ACTIVE = 'border-accent bg-accent-muted text-primary';
@@ -292,7 +292,7 @@ export default function SavingsLoanRepaymentDialog({ open, month, bankAccounts, 
     const outstandingAfter = Number(result?.outstandingAmount ?? 0);
     const appliedAmount = Number(result?.appliedAmount ?? 0);
     const toastMessage = result?.status === 'closed'
-      ? 'คืนครบแล้ว ปิดรายการยืม ✓'
+      ? 'คืนครบแล้ว ปิดรายการยืม'
       : appliedAmount < (amount as number)
         ? `บันทึก ${formatCurrency(appliedAmount)} ฿ (เท่ายอดค้าง)`
         : `บันทึกการคืนเงินแล้ว — ยอดค้างเหลือ ${formatCurrency(outstandingAfter)} ฿`;
@@ -385,9 +385,9 @@ export default function SavingsLoanRepaymentDialog({ open, month, bankAccounts, 
 
           <section className="flex flex-col gap-space-1 border-t border-border-subtle pt-space-3" aria-live="polite">
             {appliedPreview !== null && selectedLoan ? (
-              <p className="m-0 text-sm text-primary" data-testid="savings-loan-repayment-preview">
+              <p className="m-0 inline-flex items-center gap-space-1 text-sm text-primary" data-testid="savings-loan-repayment-preview">
                 {selectedLoan.outstandingAmount - appliedPreview <= 0
-                  ? 'หลังคืน: ปิดรายการยืมนี้ ✓'
+                  ? <>หลังคืน: ปิดรายการยืมนี้ <Icons.Check size={14} /></>
                   : `หลังคืน: ค้าง ${formatCurrency(selectedLoan.outstandingAmount - appliedPreview)} ฿`}
               </p>
             ) : (

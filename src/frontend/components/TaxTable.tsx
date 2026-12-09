@@ -17,7 +17,6 @@ import { showToast } from '../../shared/utils/frontend/toast';
 import { getTabbableElements } from '../../shared/utils/frontend/focusTrap';
 import { useBackToClose } from '../../shared/utils/frontend/useBackToClose';
 import { Icons } from './Icons';
-import formStyles from '../styles/CreditCardForm.module.css';
 import { useListCriteria } from '../contexts/ListViewContext';
 import { compareListValues } from '../../shared/utils/frontend/listView';
 import { useListProjection } from '../../shared/utils/frontend/useListProjection';
@@ -45,6 +44,16 @@ const SELECT = `h-11 rounded-sm border border-border-interactive bg-surface-2 px
 const BTN_SECONDARY = `min-h-11 rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-medium text-secondary ${FOCUS_RING}`;
 const BTN_DANGER = `min-h-11 rounded-sm border border-neg px-space-4 text-sm font-medium text-neg ${FOCUS_RING}`;
 const BTN_PRIMARY = `min-h-11 rounded-sm bg-accent px-space-4 text-sm font-medium text-on-accent ${FOCUS_RING}`;
+// D3: ยืนยันลบปี — ย้ายออกจาก CreditCardForm.module.css ที่ถูกลบแล้ว (ดู .pipeline/changes.md); overlay
+// ใช้ bg-scrim ไม่มีเบลอพื้นหลัง (AC-WR-15/16)
+const DIALOG_BACKDROP = 'fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-scrim p-space-5';
+const DIALOG_MODAL = 'flex max-h-[calc(100vh-40px)] w-full max-w-[440px] flex-col overflow-hidden rounded-lg border border-border-default bg-surface-3 shadow-elev-3';
+const DIALOG_HEADER = 'flex items-center justify-between gap-space-3 border-b border-border-subtle px-space-5 py-space-4';
+const DIALOG_TITLE = 'text-base font-bold text-primary';
+const DIALOG_CLOSE = `flex h-11 w-11 shrink-0 items-center justify-center rounded-sm border border-border-default bg-surface-2 text-secondary ${FOCUS_RING}`;
+const DIALOG_BODY = 'flex flex-col gap-space-4 px-space-5 py-space-4';
+const DIALOG_TEXT = 'text-sm leading-7 text-secondary';
+const DIALOG_FOOTER = 'flex items-center justify-end gap-space-3 border-t border-border-subtle px-space-5 py-space-4';
 
 const MONTHS = [
   { month: '01', name: 'มกราคม' }, { month: '02', name: 'กุมภาพันธ์' }, { month: '03', name: 'มีนาคม' },
@@ -392,7 +401,7 @@ export default function TaxTable({ selectedMonth: _selectedMonth, salaryUpdateTr
 
       {confirmDeleteOpen && (
         <div
-          className={formStyles.backdrop}
+          className={DIALOG_BACKDROP}
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setConfirmDeleteOpen(false);
@@ -400,40 +409,40 @@ export default function TaxTable({ selectedMonth: _selectedMonth, salaryUpdateTr
         >
           <div
             ref={deleteDialogRef}
-            className={`${formStyles.modal} ${formStyles.modalNarrow}`}
+            className={DIALOG_MODAL}
             role="alertdialog"
             aria-modal="true"
             aria-label={`ลบข้อมูลปี พ.ศ. ${parseInt(selectedYear) + 543}`}
           >
-            <div className={formStyles.modalHeader}>
-              <h2 className={formStyles.modalTitle}>{`ลบข้อมูลปี พ.ศ. ${parseInt(selectedYear) + 543}`}</h2>
+            <div className={DIALOG_HEADER}>
+              <h2 className={DIALOG_TITLE}>{`ลบข้อมูลปี พ.ศ. ${parseInt(selectedYear) + 543}`}</h2>
               <button
                 type="button"
-                className={formStyles.closeButton}
+                className={DIALOG_CLOSE}
                 onClick={() => setConfirmDeleteOpen(false)}
                 aria-label="ปิด"
               >
                 <Icons.X size={18} />
               </button>
             </div>
-            <div className={formStyles.modalBody}>
-              <p className={formStyles.confirmText}>
+            <div className={DIALOG_BODY}>
+              <p className={DIALOG_TEXT}>
                 {`ข้อมูลภาษี รายรับ และกองทุนสำรองเลี้ยงชีพทั้ง 12 เดือนของปี พ.ศ. ${parseInt(selectedYear) + 543} `
                   + 'จะถูกลบถาวรและไม่สามารถกู้คืนได้'}
               </p>
             </div>
-            <div className={formStyles.modalFooter}>
+            <div className={DIALOG_FOOTER}>
               <button
                 ref={cancelDeleteButtonRef}
                 type="button"
-                className={formStyles.secondaryButton}
+                className={BTN_SECONDARY}
                 onClick={() => setConfirmDeleteOpen(false)}
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
-                className={formStyles.dangerButton}
+                className={BTN_DANGER}
                 onClick={confirmDeleteYear}
                 disabled={deleteBusy}
               >

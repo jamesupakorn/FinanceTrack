@@ -72,10 +72,10 @@ export default function NotificationBell({ upcoming, onSelectItem }: Notificatio
       >
         <BellIcon size={20} />
         {total > 0 && (
-          // text-xs (12px, N6 floor) + text-on-accent (#0A0A0B ≈ 7.16:1 on --neg) — not text-[11px]
-          // text-white (11px violates N6; white-on-#F87171 is 2.77:1, fails the 4.5:1 AA floor).
-          // Carried over verbatim from the old .bellBadge CSS Module rule; not caught live because the
-          // demo fixture has zero notifications (Stage 4 finding).
+          // text-xs (12px, N6 floor) + text-on-accent (dark-on-accent token, high contrast on --neg)
+          // — not text-[11px] text-white (11px violates N6; white-on-neg legacy pairing failed the
+          // 4.5:1 AA floor). Carried over verbatim from the old .bellBadge CSS Module rule; not caught
+          // live because the demo fixture has zero notifications (Stage 4 finding).
           <span
             className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-neg px-1 text-xs font-bold text-on-accent"
             aria-hidden="true"

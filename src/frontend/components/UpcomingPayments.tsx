@@ -14,7 +14,7 @@
  * pages/index.js ไม่ใช่ที่นี่
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useListCriteria } from '../contexts/ListViewContext';
 import { compareListValues, matchesListQuery, emptyListCriteria } from '../../shared/utils/frontend/listView';
@@ -26,9 +26,13 @@ import { collectUpcomingPayments, collectPaidCardPayments } from '../../shared/u
 import { cardGroupKey, groupUpcomingByCard, isCardGroup } from '../../shared/utils/frontend/upcomingCardGroups';
 import type { UpcomingCardGroup, UpcomingRow } from '../../shared/utils/frontend/upcomingCardGroups';
 import { upcomingItemHref, upcomingCardHref } from '../../shared/utils/frontend/upcomingLinks';
+import { Icons } from './Icons';
 
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
-const PAID_PILL = `w-full min-h-11 rounded-sm border border-border-interactive bg-surface-2 px-space-3 py-space-2 text-center text-sm font-semibold text-secondary tabular-nums ${FOCUS_RING}`;
+// C7p pill toggle (UX_SPEC §5 component vocabulary): unpaid = accent fill (actionable, "mark paid"),
+// paid = ghost pos (quiet, still tappable to undo — behaviour unchanged, handoff N-6).
+const UNPAID_PILL = `w-full min-h-11 rounded-full bg-accent px-space-3 py-space-2 text-center text-sm font-semibold text-on-accent tabular-nums ${FOCUS_RING}`;
+const PAID_PILL = `inline-flex w-full min-h-11 items-center justify-center gap-space-1 rounded-full border-none bg-transparent px-space-3 py-space-2 text-center text-sm font-semibold text-pos tabular-nums ${FOCUS_RING}`;
 // คลาส Link สำหรับ "ช่องคลิกเพื่อดูรายละเอียด" ที่หุ้มเฉพาะบล็อกข้อมูล (ไม่ใช่ปุ่ม) — ใช้ร่วมกันทั้ง
 // UpcomingItem (installment/revolving) และ UpcomingCard เพื่อให้ปุ่มเดิมยังเป็น sibling ไม่ใช่ descendant ของ <a>
 const INFO_LINK = `-m-space-2 flex flex-col gap-space-2 rounded-sm p-space-2 cursor-pointer no-underline transition-colors duration-fast ease-graphite hover:bg-surface-3 ${FOCUS_RING}`;
@@ -126,7 +130,7 @@ function UpcomingItem({ event, pendingKeys, onToggleInstallment, onRevolvingFull
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-space-3">
         <span className="inline-flex items-center gap-space-2 font-semibold text-primary">
-          {isOverdue && <span aria-hidden="true">⚠ </span>}
+          {isOverdue && <Icons.AlertTriangle size={16} />}
           {event.card && (
             <span
               className="h-3 w-3 shrink-0 rounded-xs"
@@ -187,7 +191,7 @@ function UpcomingItem({ event, pendingKeys, onToggleInstallment, onRevolvingFull
       {event.source === 'installment' && (
         <button
           type="button"
-          className={`${PAID_PILL} ${busy ? 'opacity-60' : ''}`}
+          className={`${UNPAID_PILL} ${busy ? 'opacity-60' : ''}`}
           disabled={busy}
           onClick={() => onToggleInstallment?.(event)}
         >
@@ -199,7 +203,7 @@ function UpcomingItem({ event, pendingKeys, onToggleInstallment, onRevolvingFull
         <div className="flex flex-col gap-space-2">
           <button
             type="button"
-            className={`${PAID_PILL} ${busy ? 'opacity-60' : ''}`}
+            className={`${UNPAID_PILL} ${busy ? 'opacity-60' : ''}`}
             disabled={busy}
             onClick={() => onRevolvingFull?.(event)}
           >
@@ -207,7 +211,7 @@ function UpcomingItem({ event, pendingKeys, onToggleInstallment, onRevolvingFull
           </button>
           <button
             type="button"
-            className={`${PAID_PILL} ${busy ? 'opacity-60' : ''}`}
+            className={`${UNPAID_PILL} ${busy ? 'opacity-60' : ''}`}
             disabled={busy}
             onClick={() => onRevolvingMinimum?.(event)}
           >
@@ -248,7 +252,7 @@ function UpcomingCard({ group, open, forcedOpen, onToggle, paidCount, highlighte
       <Link href={href} aria-label={ariaLabel} className={INFO_LINK}>
         <div className="flex flex-wrap items-baseline justify-between gap-space-3">
           <span className="inline-flex min-w-0 items-center gap-space-2 break-words font-semibold text-primary">
-            {isOverdue && <span aria-hidden="true">⚠ </span>}
+            {isOverdue && <Icons.AlertTriangle size={16} />}
             <span className="h-3 w-3 shrink-0 rounded-xs" style={{ backgroundColor: cardColor }} aria-hidden="true" />
             <span className="min-w-0 break-words">{group.name}</span>
           </span>
@@ -275,7 +279,7 @@ function UpcomingCard({ group, open, forcedOpen, onToggle, paidCount, highlighte
         disabled={forcedOpen}
         onClick={onToggle}
       >
-        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        {open ? <Icons.ChevronDown size={16} /> : <Icons.ChevronRight size={16} />}
         {open ? 'ซ่อนรายการ' : `กางดูรายการ (${total})`}
       </button>
       <div id={panelId} hidden={!open} className="flex flex-col gap-space-3">
@@ -333,7 +337,7 @@ function PaidItem({ event, busy, onToggleInstallment, onRevolvingCancel }: {
     >
       <div className="flex flex-wrap items-baseline justify-between gap-space-3">
         <span className="inline-flex items-center gap-space-2 font-semibold text-secondary">
-          ✓
+          <Icons.Check size={16} />
           {event.card && (
             <span className="h-3 w-3 shrink-0 rounded-xs" style={{ backgroundColor: cardColor }} aria-hidden="true" />
           )}
@@ -351,7 +355,7 @@ function PaidItem({ event, busy, onToggleInstallment, onRevolvingCancel }: {
           disabled={busy || !onToggleInstallment}
           onClick={() => onToggleInstallment?.(event)}
         >
-          {busy ? 'กำลังบันทึก...' : '✓ ชำระแล้ว — แตะเพื่อยกเลิก'}
+          {busy ? 'กำลังบันทึก...' : (<><Icons.Check size={16} /> ชำระแล้ว — แตะเพื่อยกเลิก</>)}
         </button>
       ) : (
         <button
@@ -387,7 +391,7 @@ function PaidGroup({ events, pendingKeys, onToggleInstallment, onRevolvingCancel
         aria-controls={panelId}
         onClick={() => setOpen(value => !value)}
       >
-        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        {open ? <Icons.ChevronDown size={16} /> : <Icons.ChevronRight size={16} />}
         {`ชำระแล้วเดือนนี้ (${events.length})`}
       </button>
       <div id={panelId} hidden={!open} className="mt-space-2 flex flex-col gap-space-3">
@@ -421,6 +425,10 @@ export default function UpcomingPayments({
   onRetry
 }: UpcomingPaymentsProps) {
   const [criteria, setCriteria] = useListCriteria('dashboard-upcoming');
+  // AC-FOLD-4: ตัวกรอง/เรียงลำดับ (ListToolbar) หุบไว้บน mobile โดยปริยาย เพื่อไม่ให้ดันแถวแรกตกใต้ bottom nav
+  // (spec-ac-wr-24-dashboard-fold-fix.md Decision 4) — md/lg เปิดเสมอด้วย className ล้วน ไม่ต้องใช้ state
+  const [toolbarOpen, setToolbarOpen] = useState(false);
+  const toolbarPanelId = useId();
   // Escape ล้างตัวกรองเมื่อมีตัวกรองใช้งานอยู่ (spec §5)
   useEffect(() => {
     if (!filter) return undefined;
@@ -513,7 +521,7 @@ export default function UpcomingPayments({
       <div className="mb-space-4 flex flex-wrap items-center justify-between gap-space-3">
         <div>
           <h2 className="text-xl font-semibold text-primary">รายการที่จะครบกำหนด</h2>
-          {emptyKind !== 'compact' && <p className="mt-space-1 text-xs text-tertiary">แสดงเฉพาะรายการที่ยังไม่ชำระภายใน 7 วันนับจากวันนี้</p>}
+          {emptyKind !== 'compact' && <p className="mt-space-1 hidden text-xs text-tertiary md:block">แสดงเฉพาะรายการที่ยังไม่ชำระภายใน 7 วันนับจากวันนี้</p>}
         </div>
         {filter && (
           <button
@@ -527,22 +535,37 @@ export default function UpcomingPayments({
       </div>
       {filter && <p className="text-sm text-secondary">จากวงแหวน: {({ generalExpense: 'รายจ่ายทั่วไป', creditCard: 'บัตร & สินเชื่อ', dailyExpense: 'รายจ่ายประจำวัน', savings: 'เงินออม' })[filter]}</p>}
       {!bareEmpty && (
-        <ListToolbar label="รายการที่จะครบกำหนด" criteria={criteria} onChange={setCriteria}
-          visible={projection.items.length} total={ringRows.length}
-          changed={projection.changed} onRefresh={projection.refresh}
-          groupNote="เรียงภายในแต่ละกลุ่ม"
-          filters={[
-            { key: 'type', label: 'ประเภท', options: [
-              { value: 'plain', label: 'รายจ่ายทั่วไป' }, { value: 'installment', label: 'บัตรที่มีรายการผ่อนชำระ' }, { value: 'revolving', label: 'บัตรที่มียอดหมุนเวียน' }
-            ] },
-            { key: 'account', label: 'บัญชี', options: [
-              { value: '__unassigned', label: 'ไม่ระบุบัญชี' },
-              ...Array.from(new Set(allRows.flatMap(event => event.account ? [event.account] : []))).map(value => ({ value, label: value }))
-            ] }
-          ]}
-          orders={Object.entries({ name: 'ชื่อ', amount: 'จำนวนเงิน', due: 'วันครบกำหนด' }).flatMap(([value, label]) => [
-            { value: `${value}:asc`, label: `${label}: น้อยไปมาก` }, { value: `${value}:desc`, label: `${label}: มากไปน้อย` }
-          ])} />
+        <>
+          {/* AC-FOLD-4: ปุ่มเปิด/ปิด ListToolbar บน mobile เท่านั้น (md:hidden) — md/lg ไม่ต้องกด toolbar เปิดอยู่เสมอ */}
+          <button
+            type="button"
+            className={`mb-space-3 flex min-h-11 w-full items-center gap-space-2 rounded-sm border border-border-interactive bg-transparent px-space-3 text-left text-sm font-semibold text-primary md:hidden ${FOCUS_RING}`}
+            aria-expanded={toolbarOpen}
+            aria-controls={toolbarPanelId}
+            onClick={() => setToolbarOpen(value => !value)}
+          >
+            {toolbarOpen ? <Icons.ChevronDown size={16} /> : <Icons.ChevronRight size={16} />}
+            ค้นหา/กรอง/เรียงลำดับ
+          </button>
+          <div id={toolbarPanelId} className={toolbarOpen ? 'block' : 'hidden md:block'}>
+            <ListToolbar label="รายการที่จะครบกำหนด" criteria={criteria} onChange={setCriteria}
+              visible={projection.items.length} total={ringRows.length}
+              changed={projection.changed} onRefresh={projection.refresh}
+              groupNote="เรียงภายในแต่ละกลุ่ม"
+              filters={[
+                { key: 'type', label: 'ประเภท', options: [
+                  { value: 'plain', label: 'รายจ่ายทั่วไป' }, { value: 'installment', label: 'บัตรที่มีรายการผ่อนชำระ' }, { value: 'revolving', label: 'บัตรที่มียอดหมุนเวียน' }
+                ] },
+                { key: 'account', label: 'บัญชี', options: [
+                  { value: '__unassigned', label: 'ไม่ระบุบัญชี' },
+                  ...Array.from(new Set(allRows.flatMap(event => event.account ? [event.account] : []))).map(value => ({ value, label: value }))
+                ] }
+              ]}
+              orders={Object.entries({ name: 'ชื่อ', amount: 'จำนวนเงิน', due: 'วันครบกำหนด' }).flatMap(([value, label]) => [
+                { value: `${value}:asc`, label: `${label}: น้อยไปมาก` }, { value: `${value}:desc`, label: `${label}: มากไปน้อย` }
+              ])} />
+          </div>
+        </>
       )}
 
       {/* ประกาศให้ screen reader ทราบทุกครั้งที่ตัวกรองเปลี่ยนผลลัพธ์ (ข้อเสนอแนะจาก UX Review, ต้นทุนต่ำ) */}

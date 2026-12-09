@@ -7,7 +7,7 @@
  * อยู่แล้วในโค้ดเดิม ตาม UX_SPEC §8.1 — เปลี่ยนแค่ className ยกเว้นจุด markDirty ที่เพิ่มใหม่)
  */
 
-import { useState, useEffect, useMemo, type Dispatch, type FocusEvent, type SetStateAction } from 'react';
+import { useState, useEffect, useMemo, useRef, type Dispatch, type FocusEvent, type SetStateAction } from 'react';
 import type { MonthKey } from '../../shared/types/domain';
 import {
   formatCurrency,
@@ -21,6 +21,7 @@ import {
 import { formatIncomeForSave } from '../../shared/utils/incomeUtils';
 import { incomeAPI, salaryAPI } from '../../shared/utils/frontend/apiUtils';
 import { showToast } from '../../shared/utils/frontend/toast';
+import { buildDraftSnapshot, isDraftRow, type DraftSnapshot } from '../../shared/utils/frontend/draftRows';
 import { Icons } from './Icons';
 import LoadingNotice from './LoadingNotice';
 import ListToolbar from './ListToolbar';
@@ -79,6 +80,20 @@ const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:
 const INPUT = `h-11 w-full rounded-sm border border-border-interactive bg-surface-2 px-space-3 text-base text-primary outline-none ${FOCUS_RING}`;
 const REMOVE_BTN = `flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border-interactive bg-surface-2 text-neg ${FOCUS_RING}`;
 
+// Draft ink (UX_SPEC §5.2, D6): 2px dashed left rule in --warn + a C8 chip. `warn`, not accent —
+// draft status is not an action. Style object overrides only the left edge so the other 3 sides
+// keep the card's normal solid border (Tailwind has no per-side border-style utility).
+const draftRuleStyle = { borderLeftStyle: 'dashed' as const, borderLeftWidth: '2px', borderLeftColor: 'var(--warn)' };
+const DRAFT_CHIP = 'mt-space-2 inline-flex w-fit items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-space-2 py-[2px] text-xs font-medium text-primary';
+function DraftChip() {
+  return (
+    <span className={DRAFT_CHIP}>
+      <Icons.PencilSimple size={12} color="var(--warn)" />
+      ยังไม่ได้บันทึก
+    </span>
+  );
+}
+
 /**
  * ตารางแก้ไขรายรับรายเดือน
  */
@@ -89,6 +104,18 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
   const [salaryNetIncome, setSalaryNetIncome] = useState<number | string>(0);
   const [pendingScrollKey, setPendingScrollKey] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  // Draft ink snapshot (D6, §5.2): taken on load/month-change and retaken only after a successful
+  // save — a ref, not state, because it must never itself trigger a re-render (draft-ness is read
+  // during render instead). 'salary' is never included: it isn't user-editable here (§Edge case —
+  // written only by SalaryCalculator).
+  const draftSnapshotRef = useRef<DraftSnapshot>(new Map());
+  const incomeFieldsOf = (values: IncomeValues, labels: IncomeLabels) => (key: string): Record<string, unknown> => (
+    { name: labels[key] ?? '', amount: values[key] ?? '' }
+  );
+  const buildIncomeSnapshot = (values: IncomeValues, labels: IncomeLabels): DraftSnapshot => (
+    buildDraftSnapshot(Object.keys(values).filter(key => key !== 'salary'), key => key, incomeFieldsOf(values, labels))
+  );
 
   const defaultIncomeOrder = useMemo(() => DEFAULT_INCOME_ITEMS.map(item => item.key), []);
   const incomeKeyThaiMap = useMemo(() => {
@@ -105,6 +132,7 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
       setPersistedKeys([]);
       setSalaryNetIncome(0);
       setIsLoading(false);
+      draftSnapshotRef.current = new Map();
       return;
     }
 
@@ -119,6 +147,7 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
         setEditIncome(formatted.values || {});
         setIncomeLabels(formatted.labels as IncomeLabels || {});
         setPersistedKeys(formatted.persistedKeys || Object.keys(formatted.values || {}));
+        draftSnapshotRef.current = buildIncomeSnapshot(formatted.values || {}, (formatted.labels as IncomeLabels) || {});
       } catch (error) {
         console.error('Error loading income data:', error);
       }
@@ -338,6 +367,9 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
       setEditIncome(formatted.values || {});
       setIncomeLabels(formatted.labels as IncomeLabels || {});
       setPersistedKeys(formatted.persistedKeys || Object.keys(formatted.values || {}));
+      // §5.2: the snapshot is retaken only after a successful save — a failed save (catch below)
+      // leaves draftSnapshotRef untouched, so rows stay draft (E7).
+      draftSnapshotRef.current = buildIncomeSnapshot(formatted.values || {}, (formatted.labels as IncomeLabels) || {});
       showToast('บันทึกรายรับสำเร็จ');
       projection.refresh();
       onSaved?.();
@@ -398,9 +430,11 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
                   const label = getDisplayLabel(itemKey);
                   const inputLabelValue = getInputLabelValue(itemKey);
                   const isSalary = itemKey === 'salary';
+                  // §5.2: salary isn't user-editable here, so it's never draft (and never passed to isDraftRow).
+                  const isDraft = !isSalary && isDraftRow(itemKey, draftSnapshotRef.current, key => key, incomeFieldsOf(editIncome, incomeLabels));
                   return (
                     <tr key={itemKey} className="border-b border-border-subtle last:border-b-0" data-income-key={itemKey}>
-                      <td className="p-space-3 align-middle">
+                      <td className="p-space-3 align-middle" style={isDraft ? draftRuleStyle : undefined}>
                         {isSalary ? (
                           onOpenSalaryModal ? (
                             <button
@@ -411,33 +445,36 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
                               aria-label="แก้ไขเงินเดือน — เปิดเครื่องคำนวณเงินเดือน"
                             >
                               <span>{label}</span>
-                              <span className="rounded-full bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
+                              <span className="rounded-full bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
                               <Icons.Edit size={14} />
                             </button>
                           ) : (
                             <div className="flex items-center gap-space-2 text-primary">
                               <span>{label}</span>
-                              <span className="rounded-full bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
+                              <span className="rounded-full bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
                             </div>
                           )
                         ) : (
-                          <div className="flex min-w-0 items-center gap-space-3">
-                            <input
-                              type="text"
-                              className={`${INPUT} flex-1`}
-                              value={inputLabelValue}
-                              onChange={(event) => handleIncomeNameChange(itemKey, event.target.value)}
-                              onBlur={(event) => handleIncomeNameBlur(itemKey, event.target.value)}
-                              placeholder="ชื่อรายการ"
-                            />
-                            <button
-                              type="button"
-                              className={REMOVE_BTN}
-                              onClick={() => handleDeleteIncomeItem(itemKey)}
-                              aria-label={`ลบ ${label}`}
-                            >
-                              <Icons.X size={16} />
-                            </button>
+                          <div className="flex min-w-0 flex-col gap-space-2">
+                            <div className="flex min-w-0 items-center gap-space-3">
+                              <input
+                                type="text"
+                                className={`${INPUT} flex-1`}
+                                value={inputLabelValue}
+                                onChange={(event) => handleIncomeNameChange(itemKey, event.target.value)}
+                                onBlur={(event) => handleIncomeNameBlur(itemKey, event.target.value)}
+                                placeholder="ชื่อรายการ"
+                              />
+                              <button
+                                type="button"
+                                className={REMOVE_BTN}
+                                onClick={() => handleDeleteIncomeItem(itemKey)}
+                                aria-label={`ลบ ${label}`}
+                              >
+                                <Icons.X size={16} />
+                              </button>
+                            </div>
+                            {isDraft && <DraftChip />}
                           </div>
                         )}
                       </td>
@@ -482,9 +519,11 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
               const label = getDisplayLabel(itemKey);
               const inputLabelValue = getInputLabelValue(itemKey);
               const isSalary = itemKey === 'salary';
+              const isDraft = !isSalary && isDraftRow(itemKey, draftSnapshotRef.current, key => key, incomeFieldsOf(editIncome, incomeLabels));
               return (
                 <div
                   className="min-h-14 rounded-md border border-border-default bg-surface-2 p-space-4 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)]"
+                  style={isDraft ? draftRuleStyle : undefined}
                   key={itemKey}
                   data-income-key={itemKey}
                 >
@@ -499,13 +538,13 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
                           aria-label="แก้ไขเงินเดือน — เปิดเครื่องคำนวณเงินเดือน"
                         >
                           <span className="font-medium">{label}</span>
-                          <span className="rounded-full bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
+                          <span className="rounded-full bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
                           <Icons.Edit size={14} />
                         </button>
                       ) : (
                         <div className="flex items-center gap-space-2 text-primary">
                           <span className="font-medium">{label}</span>
-                          <span className="rounded-full bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
+                          <span className="rounded-full bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">จากระบบเงินเดือน</span>
                         </div>
                       )}
                       <span className="shrink-0 whitespace-nowrap font-[family-name:var(--font-numeric)] text-lg font-semibold tabular-nums text-primary">
@@ -543,6 +582,7 @@ export default function IncomeTable({ selectedMonth, salaryUpdateTrigger, onOpen
                         className={`${INPUT} text-right font-[family-name:var(--font-numeric)] text-lg font-semibold tabular-nums`}
                         placeholder="0.00"
                       />
+                      {isDraft && <DraftChip />}
                     </div>
                   )}
                 </div>

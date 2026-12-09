@@ -17,6 +17,7 @@ import { savingsLedgerAPI } from '../../shared/utils/frontend/apiUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { formatMonthKeyTH, formatThaiDate, getCurrentDateInfo } from '../../shared/utils/dateUtils';
 import { showToast } from '../../shared/utils/frontend/toast';
+import { Icons } from './Icons';
 import {
   formatLoanAge,
   formatSourceLabel,
@@ -163,8 +164,8 @@ export default function SavingsLedgerHistory({ loans, withdrawals, goalNameById,
   const repaymentList = (loan: SavingsLoanWithBalance) => (
     loan.repayments.length > 0 && (
       <details className="mt-space-2">
-        <summary className={`cursor-pointer select-none text-xs text-tertiary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
-          ▶ การคืนเงิน ({loan.repayments.length})
+        <summary className={`inline-flex cursor-pointer select-none items-center gap-space-1 text-xs text-tertiary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+          <Icons.ChevronRight size={14} /> การคืนเงิน ({loan.repayments.length})
         </summary>
         <ul className="m-0 mt-space-1 flex list-none flex-col gap-space-1 p-0 pl-space-3 text-xs text-tertiary">
           {loan.repayments.map(repayment => (
@@ -198,8 +199,8 @@ export default function SavingsLedgerHistory({ loans, withdrawals, goalNameById,
     <div ref={sectionRef} className="flex flex-col gap-space-3">
       {openLoans.length > 0 && (
         <details open>
-          <summary className={`cursor-pointer select-none py-space-2 text-sm font-medium text-primary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
-            {`▼ เงินยืมที่ยังไม่คืน (${openLoans.length})`}
+          <summary className={`inline-flex cursor-pointer select-none items-center gap-space-1 py-space-2 text-sm font-medium text-primary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+            <Icons.ChevronDown size={16} />{` เงินยืมที่ยังไม่คืน (${openLoans.length})`}
           </summary>
           <ul className="m-0 mt-space-2 flex list-none flex-col gap-space-3 p-0">
             {openLoans.map(loan => (
@@ -231,8 +232,8 @@ export default function SavingsLedgerHistory({ loans, withdrawals, goalNameById,
 
       {historyRows.length > 0 && (
         <details>
-          <summary className={`cursor-pointer select-none py-space-2 text-sm font-medium text-secondary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
-            {`▶ ประวัติการยืม/ถอน (${historyRows.length})`}
+          <summary className={`inline-flex cursor-pointer select-none items-center gap-space-1 py-space-2 text-sm font-medium text-secondary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>
+            <Icons.ChevronRight size={16} />{` ประวัติการยืม/ถอน (${historyRows.length})`}
           </summary>
           <ul className="m-0 mt-space-2 flex list-none flex-col gap-space-3 p-0">
             {visibleHistoryRows.map(row => {
@@ -241,7 +242,7 @@ export default function SavingsLedgerHistory({ loans, withdrawals, goalNameById,
                 return (
                   <li key={`loan-${loan._id}`} className="rounded-sm border border-border-subtle bg-surface-2 p-space-3">
                     <div className="flex items-start justify-between gap-space-2">
-                      <span className="min-w-0 break-words text-sm font-medium text-primary">{`ยืมจาก${sourceLabel(loan.source)} · คืนครบแล้ว ✓`}</span>
+                      <span className="inline-flex min-w-0 items-center gap-space-1 break-words text-sm font-medium text-primary">{`ยืมจาก${sourceLabel(loan.source)} · คืนครบแล้ว`}<Icons.Check size={14} /></span>
                     </div>
                     <p className="m-0 mt-space-1 text-xs text-tertiary">
                       {`ยืม ${formatCurrency(loan.principalAmount)} ฿ · ${formatDateTH(loan.createdAt)} – ${formatDateTH(loan.closedAt)}`}

@@ -249,7 +249,7 @@ describe('plans (AC-CD20 to AC-CD22, AC-CD24)', () => {
     expect(group).toHaveAttribute('aria-expanded', 'false');
     await user.click(group);
     expect(screen.getByText('พัดลม')).toBeInTheDocument();
-    expect(screen.getByText('✓ ผ่อนครบแล้ว')).toBeInTheDocument();
+    expect(screen.getByText(/ผ่อนครบแล้ว/)).toBeInTheDocument();
     expect(screen.getByText('ยกเลิกแผนแล้ว')).toBeInTheDocument();
     // cancelled plan menu
     await user.click(screen.getByRole('button', { name: 'ตัวเลือกของแผน โซฟา' }));

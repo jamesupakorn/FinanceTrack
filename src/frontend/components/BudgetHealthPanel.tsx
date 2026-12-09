@@ -18,6 +18,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { evaluateBudgetHealth } from '../../shared/utils/frontend/monthlySummary';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
+import { BP } from '../../shared/utils/frontend/breakpoints';
 import { Icons } from './Icons';
 import CollapsibleHeading from './CollapsibleHeading';
 
@@ -79,6 +80,41 @@ function BudgetRow({ row }: BudgetRowProps) {
   );
 }
 
+/**
+ * แถบรวม "Card 2" ตาม UX_SPEC-warm-redesign.md §6.2 — อัตราส่วนเดียวที่ไม่มีอยู่แล้ว (totalOutflow /
+ * totalIncome) เหมือนที่ CashFlowRing วาด ไม่มีเกณฑ์ใหม่ (D5 Type constraint 2) แสดงอยู่เสมอทั้งพับ/
+ * กาง (ไม่ใช่เนื้อหาที่ซ่อนตาม AC-DB-29 — อยู่คนละชั้นกับแถวรายหมวดที่ยังอยู่ในพาเนลที่พับได้ตามเดิม)
+ * สีแถบเป็น text-secondary เสมอ (เส้นข้อมูล ไม่ใช่ปุ่ม จึงไม่ใช้ accent — UX rule 1) ยกเว้นเกินรายรับ
+ * (E11) ที่สลับเป็น neg + ไอคอนเตือน ส่วน % ในข้อความไม่ถูกตัดที่ 100% (ตัวแถบเองถูก cap ไว้ที่ 100%)
+ */
+function OverallBudgetBar({ model }: { model: BudgetHealthPanelProps['model'] }) {
+  if (!model?.hasIncome) return null; // E10: ไม่มีฐานรายรับ หารด้วย 0 ไม่ได้ จึงซ่อนแถบไว้
+  const income = sanitizeNumber(model.totalIncome);
+  const outflow = sanitizeNumber(model.totalOutflow);
+  if (income <= 0) return null;
+  const percent = (outflow / income) * 100;
+  const overIncome = outflow > income; // E11: >100% จริง — ข้อความโชว์ % จริง แถบเองถูก cap ที่ 100%
+  const fillColor = overIncome ? 'var(--neg)' : 'var(--text-secondary)';
+
+  return (
+    <div className="flex flex-col gap-space-2 border-b border-border-subtle pb-space-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-space-2">
+        <span className={`inline-flex items-center gap-space-1 text-sm font-semibold ${overIncome ? 'text-neg' : 'text-primary'}`}>
+          {overIncome && <Icons.AlertTriangle size={16} />}
+          {`ใช้ไปแล้ว ${percent.toFixed(0)}%`}
+        </span>
+        <span className="font-numeric text-sm text-secondary tabular-nums">{`${formatCurrency(outflow)} / ${formatCurrency(income)}`}</span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-sunken">
+        <div
+          className="h-full rounded-full transition-[width] duration-base"
+          style={{ width: `${Math.min(percent, 100)}%`, background: fillColor }}
+        />
+      </div>
+    </div>
+  );
+}
+
 interface TransferableSavingsActionProps {
   amount: number;
   onConfirm: () => void | Promise<void>;
@@ -123,16 +159,37 @@ export default function BudgetHealthPanel({ model, thresholds, onConfirmTransfer
   const [collapsed, setCollapsed] = useState(true); // พับเป็นค่าเริ่มต้นเสมอ ทั้งมือถือและเดสก์ท็อป (AC-DB-29)
   const [userToggled, setUserToggled] = useState(false);
   const health = evaluateBudgetHealth(model, thresholds);
-  const rollupIcon = !health.available ? null : (health.attentionCount > 0 ? '⚠ ' : '✓ ');
+  const RollupIcon = !health.available ? null : (health.attentionCount > 0 ? Icons.AlertTriangle : Icons.Check);
+
+  // AC-FOLD-1/3: tier check เดียวกับ CreditCardDetail.tsx:538-554's isMobileView — บนมือถือ
+  // (< BP.md) ต้องกันไม่ให้ AC-DB-29's auto-expand ดันพาเนลขยายจนดันรายการ due list ตกขอบจอ
+  // (spec-ac-wr-24-dashboard-fold-fix.md Decision 1) ส่วน md/lg ยังพฤติกรรมเดิมทุกจุด
+  const [isMobileView, setIsMobileView] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < BP.md
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const media = window.matchMedia(`(max-width: ${BP.md - 1}px)`);
+    const update = () => setIsMobileView(media.matches);
+    update();
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', update);
+      return () => media.removeEventListener('change', update);
+    }
+    media.addListener(update);
+    return () => media.removeListener(update);
+  }, []);
 
   // ยกเว้นจาก AC-DB-29 เพียงจุดเดียว: ถ้ามีหมวดที่ต้องระวัง เปิดให้อัตโนมัติครั้งแรก เพราะนี่คือ
   // ข้อมูลที่มีความเสี่ยงสูงสุดในหน้านี้ ไม่ควรซ่อนไว้หลังการแตะแม้แต่บน desktop ที่มีพื้นที่พอ —
-  // ไม่ทับค่าที่ผู้ใช้กดเปลี่ยนเองแล้ว (userToggled)
+  // ไม่ทับค่าที่ผู้ใช้กดเปลี่ยนเองแล้ว (userToggled) — AC-FOLD-1: บนมือถือ ยกเว้นนี้ถูกปิด เพื่อไม่ให้
+  // แถวที่แปรผันตามข้อมูลดันรายการ due list ตกขอบจอ (spec Decision 1); ผู้ใช้ยังกดเปิดเองได้ตามปกติ
   useEffect(() => {
-    if (!userToggled && health.available && health.attentionCount > 0) {
+    if (!userToggled && !isMobileView && health.available && health.attentionCount > 0) {
       setCollapsed(false);
     }
-  }, [health.available, health.attentionCount, userToggled]);
+  }, [health.available, health.attentionCount, userToggled, isMobileView]);
 
   return (
     <section className="rounded-md border border-border-default bg-surface-1 p-space-4 shadow-elev-1 md:p-space-5">
@@ -144,8 +201,12 @@ export default function BudgetHealthPanel({ model, thresholds, onConfirmTransfer
         }}
         icon={Icons.BarChart}
         title="สุขภาพงบประมาณ"
-        trailing={`${rollupIcon || ''}${health.rollupMessage}`}
+        trailing={<span className="inline-flex items-center gap-space-1">{RollupIcon && <RollupIcon size={16} />}{health.rollupMessage}</span>}
       />
+
+      <div className="pt-space-3">
+        <OverallBudgetBar model={model} />
+      </div>
 
       {/* ความสูงพับ↔กาง เดิม mount/unmount ทันที (กระตุก) — ตอนนี้ animate ด้วย CSS grid-template-rows
           (0fr → 1fr) แทน โดยเฉพาะเพื่อให้ตอน auto-expand (attentionCount > 0, AC-DB-29 ด้านบน) ซึ่งเป็น
@@ -191,11 +252,16 @@ export default function BudgetHealthPanel({ model, thresholds, onConfirmTransfer
         </div>
       </div>
       {health.available && (
-        <TransferableSavingsAction
-          amount={model?.transferableSavings ?? 0}
-          onConfirm={onConfirmTransfer}
-          isConfirming={isConfirmingTransfer}
-        />
+        // AC-FOLD-2: ซ่อนด้วย CSS บนมือถือเมื่อพาเนลพับอยู่ (ไม่กินพื้นที่แนวตั้งเพิ่ม) — md/lg ยังโชว์
+        // เสมอไม่ว่าพับหรือกาง (spec Decision 2) wrapper div ใหม่นี้ไม่แก้ root ของ
+        // TransferableSavingsAction เอง (md:flex-row ต้องไม่เปลี่ยน)
+        <div className={collapsed ? 'hidden md:block' : 'block'}>
+          <TransferableSavingsAction
+            amount={model?.transferableSavings ?? 0}
+            onConfirm={onConfirmTransfer}
+            isConfirming={isConfirmingTransfer}
+          />
+        </div>
       )}
     </section>
   );

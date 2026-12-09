@@ -152,11 +152,11 @@ export default function CardPayNextSummary({
                   <span className="text-xs text-tertiary">{dueLabel}</span>
                 </>
               )}
-              <span className="text-xs text-tertiary">
+              <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">
                 {`ขั้นต่ำ ${card.minPaymentPercent ?? 10}% ของยอดหมุนเวียน = ${formatCurrency(currentCycle.minPaymentDue)} ฿`}
               </span>
               {cashbackAmount > 0 && (
-                <span className="text-xs text-pos">{`หักแคชแบคแล้ว ${formatCurrency(cashbackAmount)} ฿`}</span>
+                <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-pos">{`หักแคชแบคแล้ว ${formatCurrency(cashbackAmount)} ฿`}</span>
               )}
             </>
           )}
@@ -167,7 +167,7 @@ export default function CardPayNextSummary({
 
           {isCredit && (
             <div className="flex flex-col gap-space-1 rounded-sm border border-pos/40 border-l-[3px] border-l-pos bg-pos/10 p-space-3">
-              <span className="text-sm font-bold text-pos">
+              <span className="font-[family-name:var(--font-numeric)] text-sm font-bold tabular-nums text-pos">
                 {`เครดิตคงเหลือ ${formatCurrency(currentCycle.creditBalance)} ฿`}
               </span>
               <span className="text-xs text-tertiary">ไม่มียอดหมุนเวียนต้องชำระเดือนนี้</span>
@@ -201,12 +201,12 @@ export default function CardPayNextSummary({
                   {currentCycle.carriedBalance > 0 ? (
                     <div className="flex items-center justify-between gap-space-3 rounded-sm border border-border-subtle bg-surface-2 px-space-3 py-space-2 text-sm">
                       <span className="text-tertiary">ยอดยกมา</span>
-                      <span className="font-semibold text-primary">{`${formatCurrency(currentCycle.carriedBalance)} ฿`}</span>
+                      <span className="font-[family-name:var(--font-numeric)] font-semibold tabular-nums text-primary">{`${formatCurrency(currentCycle.carriedBalance)} ฿`}</span>
                     </div>
                   ) : currentCycle.carriedBalance < 0 ? (
                     <div className="flex items-center justify-between gap-space-3 rounded-sm border border-border-subtle bg-surface-2 px-space-3 py-space-2 text-sm">
                       <span className="text-tertiary">เครดิตยกมา</span>
-                      <span className="font-semibold text-pos">{`${formatCurrency(-currentCycle.carriedBalance)} ฿`}</span>
+                      <span className="font-[family-name:var(--font-numeric)] font-semibold tabular-nums text-pos">{`${formatCurrency(-currentCycle.carriedBalance)} ฿`}</span>
                     </div>
                   ) : null}
                   {currentCycle.carriedBalance > 0 && previousMonthCycle && (
@@ -222,7 +222,7 @@ export default function CardPayNextSummary({
                       {`ยกมาจาก ${formatMonthKeyTH(previousMonthCycle.month)} · คำนวณจากเดือนก่อนหน้าโดยอัตโนมัติ`}
                     </span>
                   )}
-                  <p className="m-0 text-sm text-secondary">ยอดใช้จ่ายใหม่ {formatCurrency(currentCycle.newSpend)} ฿</p>
+                  <p className="m-0 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">ยอดใช้จ่ายใหม่ {formatCurrency(currentCycle.newSpend)} ฿</p>
                 </div>
               )}
             </>
@@ -255,17 +255,18 @@ export default function CardPayNextSummary({
           {showSettledPanel && (
             <>
               <div className="flex flex-col gap-space-1 rounded-sm border border-pos/40 border-l-[3px] border-l-pos bg-pos/10 p-space-3 opacity-90">
-                <span className="text-sm font-bold text-pos">
+                <span className="inline-flex items-center gap-space-1 text-sm font-bold text-pos">
+                  <Icons.Check size={16} />
                   {currentCycle.paymentAction === 'minimum'
-                    ? `✓ จ่ายขั้นต่ำยอดหมุนเวียนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿`
-                    : `✓ จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿`}
+                    ? `จ่ายขั้นต่ำยอดหมุนเวียนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿`
+                    : `จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿`}
                 </span>
                 {currentCycle.paymentAction === 'minimum' ? (
                   <>
                     <span className="text-xs text-tertiary">
                       {`ยกไปเดือนหน้า ${formatCurrency(currentCycle.closingBalance)} ฿`}
                     </span>
-                    <span className="text-xs text-tertiary">
+                    <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">
                       {`(คงเหลือ ${formatCurrency(currentCycle.totalDue - currentCycle.minPaymentDue)} + ดอกเบี้ย ${formatCurrency(currentCycle.interest)})`}
                     </span>
                   </>

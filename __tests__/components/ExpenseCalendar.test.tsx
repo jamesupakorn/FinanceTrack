@@ -69,24 +69,24 @@ describe('ExpenseCalendar (Graphite tokens)', () => {
         card: { id: 'c1', name: 'บัตร A', color: '#22c1a4' }
       })
     ]);
-    const pill = screen.getByRole('button', { name: '✓ ชำระแล้ว' });
+    const pill = screen.getByRole('button', { name: 'ชำระแล้ว' });
     expect(pill).toHaveClass('text-pos');
     const card = pill.closest('div') as HTMLElement;
     expect(card.style.opacity).toBe('');
     expect(card.className).not.toMatch(/opacity/);
-    expect(card).toHaveTextContent('✓');
+    expect(card.querySelector('svg')).not.toBeNull();
   });
 
   it('marks an overdue unpaid day with the warning prefix', () => {
     renderCalendar([expense({})]);
-    expect(screen.getByText('⚠ 10')).toBeInTheDocument();
+    expect(screen.getByText('10').closest('span')?.querySelector('svg')).not.toBeNull();
   });
 
   it('hides the selected-day event list when showDayDetail is false but keeps the grid', () => {
     renderCalendar([expense({})], { showDayDetail: false });
     expect(screen.queryByText('ค่าไฟ')).not.toBeInTheDocument();
     expect(screen.queryByText(/ไม่มีรายการ/)).not.toBeInTheDocument();
-    expect(screen.getByText('⚠ 10')).toBeInTheDocument();
+    expect(screen.getByText('10').closest('span')?.querySelector('svg')).not.toBeNull();
   });
 
   it('renders no .dayDetail element when showDayDetail is false and nothing is unscheduled (FIX-AC-3)', () => {
@@ -99,7 +99,7 @@ describe('ExpenseCalendar (Graphite tokens)', () => {
       showDayDetail: false,
       unscheduledEvents: [expense({ key: 'u1', name: 'ไม่ระบุวัน' })] as unknown as Props['unscheduledEvents']
     });
-    const detail = container.querySelector('.dayDetail');
+    const detail = container.querySelector('[data-testid="day-detail"]');
     expect(detail).not.toBeNull();
     expect(screen.getByRole('button', { name: /ไม่ระบุวันครบกำหนด \(1\)/ })).toBeInTheDocument();
     expect(detail!.querySelector('h3')).toBeNull();
@@ -108,7 +108,7 @@ describe('ExpenseCalendar (Graphite tokens)', () => {
 
   it('keeps .dayDetail by default (showDayDetail true)', () => {
     const { container } = renderCalendar([expense({})]);
-    expect(container.querySelector('.dayDetail')).not.toBeNull();
+    expect(container.querySelector('[data-testid="day-detail"]')).not.toBeNull();
     expect(screen.getByText('ค่าไฟ')).toBeInTheDocument();
   });
 

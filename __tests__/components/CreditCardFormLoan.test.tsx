@@ -1,10 +1,39 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import CreditCardForm from '../../src/frontend/components/CreditCardForm';
 
 jest.mock('../../src/shared/utils/frontend/toast', () => ({ showToast: jest.fn() }));
 
 describe('CreditCardForm type selection and credit-only responsibilities', () => {
+  test('does not steal focus from an input selected before initial focus runs', () => {
+    jest.useFakeTimers();
+    const { unmount } = render(<CreditCardForm open onSubmit={jest.fn()} />);
+    try {
+      const input = screen.getByLabelText('วงเงินบัตร (บาท)');
+      input.focus();
+      act(() => jest.advanceTimersByTime(40));
+      expect(input).toHaveFocus();
+    } finally {
+      unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  test.each([
+    ['first-field', 'textbox', /ชื่อบัตร/],
+    ['type', 'radio', /บัตรเครดิต/]
+  ] as const)('still applies initial focus to %s when focus is outside', (initialFocus, role, name) => {
+    jest.useFakeTimers();
+    const { unmount } = render(<CreditCardForm open initialFocus={initialFocus} onSubmit={jest.fn()} />);
+    try {
+      act(() => jest.advanceTimersByTime(40));
+      expect(screen.getByRole(role, { name })).toHaveFocus();
+    } finally {
+      unmount();
+      jest.useRealTimers();
+    }
+  });
+
   test('shows the 3-option selector and only credit-card fields by default', () => {
     render(<CreditCardForm open onSubmit={jest.fn()} />);
     const group = screen.getByRole('radiogroup', { name: 'ประเภท' });

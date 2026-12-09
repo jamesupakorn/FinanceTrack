@@ -3,6 +3,7 @@ import { creditCardAPI } from '../../shared/utils/frontend/apiUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { formatMonthKeyTH } from '../../shared/utils/dateUtils';
 import { getLoanActionErrorMessage } from '../../shared/utils/frontend/loanActionErrors';
+import { Icons } from './Icons';
 import { PLAN_STATUS } from '../../shared/utils/creditCardUtils';
 
 interface LoanScheduleRow {
@@ -220,13 +221,13 @@ export default function LoanFormSchedule({
                     disabled={saving}
                     onClick={() => (isEditing ? closeEditor(false) : openEditor(row))}
                   >
-                    {isEditing ? 'แก้ค่างวด ▴' : 'แก้ค่างวด'}
+                    {isEditing ? <>แก้ค่างวด <Icons.ChevronUp size={14} /></> : 'แก้ค่างวด'}
                   </button>
                 </div>
               )}
               <div className="flex flex-wrap gap-x-space-3 gap-y-space-1 text-sm text-secondary">
-                <span>{formatCurrency(row.payment)}</span>
-                <span>{`ต้น ${formatCurrency(row.principal)} · ดบ ${formatCurrency(row.interest)}`}</span>
+                <span className="font-[family-name:var(--font-numeric)] tabular-nums">{formatCurrency(row.payment)}</span>
+                <span className="font-[family-name:var(--font-numeric)] tabular-nums">{`ต้น ${formatCurrency(row.principal)} · ดบ ${formatCurrency(row.interest)}`}</span>
               </div>
 
               {isEditing && (
@@ -278,10 +279,10 @@ export default function LoanFormSchedule({
                     {preview && previewValue === value && (
                       <div className="flex flex-col gap-space-1 rounded-sm border border-border-subtle bg-surface-1 p-space-3 text-sm text-secondary">
                         <strong className="text-primary">ตัวอย่างหลังแก้ค่างวด</strong>
-                        <span>{`ดอกเบี้ยรวม ${formatCurrency(preview.totalInterest)} บาท`}</span>
-                        <span>{`ยอดชำระรวม ${formatCurrency(preview.totalPayable)} บาท`}</span>
+                        <span className="font-[family-name:var(--font-numeric)] tabular-nums">{`ดอกเบี้ยรวม ${formatCurrency(preview.totalInterest)} บาท`}</span>
+                        <span className="font-[family-name:var(--font-numeric)] tabular-nums">{`ยอดชำระรวม ${formatCurrency(preview.totalPayable)} บาท`}</span>
                         {preview.schedule.length > 0 && (
-                          <span>{`งวดสุดท้าย ${formatMonthKeyTH(preview.schedule[preview.schedule.length - 1].dueMonth)} · ${formatCurrency(preview.schedule[preview.schedule.length - 1].payment)} บาท`}</span>
+                          <span className="font-[family-name:var(--font-numeric)] tabular-nums">{`งวดสุดท้าย ${formatMonthKeyTH(preview.schedule[preview.schedule.length - 1].dueMonth)} · ${formatCurrency(preview.schedule[preview.schedule.length - 1].payment)} บาท`}</span>
                         )}
                       </div>
                     )}

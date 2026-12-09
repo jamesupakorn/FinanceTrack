@@ -91,15 +91,15 @@ interface SavingsGoalTrackerProps {
 }
 
 const CATEGORY_OPTIONS = [
-  { value: 'emergency', label: '🛡️ ฉุกเฉิน' },
-  { value: 'investment', label: '📈 ลงทุน' },
-  { value: 'life_event', label: '🎊 เหตุการณ์สำคัญ' },
-  { value: 'travel', label: '✈️ การเดินทาง' },
-  { value: 'education', label: '📚 การศึกษา' },
-  { value: 'property', label: '🏠 ทรัพย์สิน' },
-  { value: 'vehicle', label: '🚗 ยานพาหนะ' },
-  { value: 'health', label: '💊 สุขภาพ' },
-  { value: 'other', label: '🎯 อื่นๆ' }
+  { value: 'emergency', label: 'ฉุกเฉิน', Icon: Icons.ShieldCheck },
+  { value: 'investment', label: 'ลงทุน', Icon: Icons.TrendingUp },
+  { value: 'life_event', label: 'เหตุการณ์สำคัญ', Icon: Icons.Confetti },
+  { value: 'travel', label: 'การเดินทาง', Icon: Icons.AirplaneTilt },
+  { value: 'education', label: 'การศึกษา', Icon: Icons.BookOpen },
+  { value: 'property', label: 'ทรัพย์สิน', Icon: Icons.Home },
+  { value: 'vehicle', label: 'ยานพาหนะ', Icon: Icons.Car },
+  { value: 'health', label: 'สุขภาพ', Icon: Icons.FirstAidKit },
+  { value: 'other', label: 'อื่นๆ', Icon: Icons.Target }
 ];
 
 const CATEGORY_LEGACY_MAP: Record<string, string> = {
@@ -151,15 +151,15 @@ function normalizeAllocationMap(map: Record<string, unknown>, goals: SavingsGoal
   return normalized;
 }
 
-function ProgressBar({ percent, status }: { percent: number; status?: string }) {
+function ProgressBar({ percent }: { percent: number; status?: string }) {
   const capped = Math.min(100, Math.max(0, percent || 0));
-  const isComplete = capped >= 100 || status === 'completed';
   return (
     <div className="my-space-2 flex items-center gap-space-2">
-      <div className="h-3 flex-1 overflow-hidden rounded-full bg-surface-3">
-        <div className={`h-full rounded-full transition-[width] duration-slow ease-graphite ${isComplete ? 'bg-pos' : 'bg-accent'}`} style={{ width: `${capped}%` }} />
+      {/* track: sunken · fill: pos — accent is actionable-only (W3), never a progress colour */}
+      <div className="h-3 flex-1 overflow-hidden rounded-full bg-sunken">
+        <div className="h-full rounded-full bg-pos transition-[width] duration-slow ease-graphite" style={{ width: `${capped}%` }} />
       </div>
-      <span className="w-12 shrink-0 text-right font-[family-name:var(--font-numeric)] text-xs font-semibold tabular-nums text-secondary">{capped.toFixed(1)}%</span>
+      <span className="w-12 shrink-0 text-right font-numeric text-xs font-semibold tabular-nums text-secondary">{capped.toFixed(1)}%</span>
     </div>
   );
 }
@@ -179,15 +179,15 @@ function GoalLoanWithdrawalLines({ goal, selectedMonth }: { goal: SavingsGoal; s
       {outstanding > 0 && (
         <div className="mt-space-1 text-xs text-secondary">
           ยอดยืมออกจากเป้าหมายนี้{' '}
-          <strong className="font-semibold tabular-nums text-primary">{formatCurrency(outstanding)} ฿</strong>
+          <strong className="font-numeric font-semibold tabular-nums text-primary">{formatCurrency(outstanding)} ฿</strong>
           {' · คืนครบจะเป็น '}
-          <strong className="font-semibold tabular-nums text-primary">{formatCurrency(current + outstanding)} ฿</strong>
+          <strong className="font-numeric font-semibold tabular-nums text-primary">{formatCurrency(current + outstanding)} ฿</strong>
         </div>
       )}
       {withdrawn > 0 && (
         <div className="mt-space-1 text-xs text-secondary">
           ถอนออกแล้ว{' '}
-          <strong className="font-semibold tabular-nums text-primary">{formatCurrency(withdrawn)} ฿</strong>
+          <strong className="font-numeric font-semibold tabular-nums text-primary">{formatCurrency(withdrawn)} ฿</strong>
         </div>
       )}
       <a
@@ -673,16 +673,16 @@ export default function SavingsGoalTracker({
       )}
 
       <details className="mb-space-5 mt-space-5 overflow-hidden rounded-md border border-border-default bg-surface-2" onToggle={(event: SyntheticEvent<HTMLDetailsElement>) => setPlannerOpen(event.currentTarget.open)}>
-        <summary className={`flex cursor-pointer select-none items-center justify-between gap-space-2 p-space-3 text-sm font-semibold text-primary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}><span>{plannerOpen ? '▼' : '▶'} แผนการจัดสรรเงินออม</span></summary>
+        <summary className={`flex cursor-pointer select-none items-center justify-between gap-space-2 p-space-3 text-sm font-semibold text-primary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}><span className="inline-flex items-center gap-1">{plannerOpen ? <Icons.ChevronDown size={16} /> : <Icons.ChevronRight size={16} />} แผนการจัดสรรเงินออม</span></summary>
         <div className="flex flex-col gap-space-3 border-t border-border-subtle p-space-4">
           {activeGoals.length === 0 ? <div className="text-sm text-secondary">เพิ่มเป้าหมายก่อนเพื่อใช้แผนการจัดสรร</div> : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-space-2 text-sm text-secondary"><span>ยอดคงเหลือหลังหักค่าใช้จ่าย:</span><span className="font-semibold text-accent">{plannerLoading ? 'กำลังโหลด...' : plannerNetIncome == null ? 'ไม่พบข้อมูล' : formatCurrency(plannerNetIncome)}</span></div>
+              <div className="flex flex-wrap items-center justify-between gap-space-2 text-sm text-secondary"><span>ยอดคงเหลือหลังหักค่าใช้จ่าย:</span><span className="font-numeric font-semibold tabular-nums text-primary">{plannerLoading ? 'กำลังโหลด...' : plannerNetIncome == null ? 'ไม่พบข้อมูล' : formatCurrency(plannerNetIncome)}</span></div>
               {!plannerLoading && (plannerNetIncome == null || plannerNetIncome <= 0) ? <div className="text-sm text-secondary">ไม่พบข้อมูลรายรับ — กรอกยอดรายรับในแท็บ รายรับ ก่อน</div> : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-space-2 text-sm text-secondary"><span>ค่าใช้จ่ายรายวัน/เดือน:</span><span className="font-semibold text-accent">{plannerLoading ? 'กำลังโหลด...' : formatCurrency(dailyExpenseTotal)}</span></div>
-                  <div className="text-sm text-secondary">เงินที่จัดสรรได้: <span className="text-base font-bold text-accent">{formatCurrency(allocatable)}</span></div>
-                  {allocatable <= 0 ? <div className="rounded-sm border border-warn/25 bg-warn/10 p-space-3 text-sm text-warn">⚠ รายรับน้อยกว่าค่าใช้จ่าย ไม่สามารถจัดสรรได้</div> : (
+                  <div className="flex flex-wrap items-center justify-between gap-space-2 text-sm text-secondary"><span>ค่าใช้จ่ายรายวัน/เดือน:</span><span className="font-numeric font-semibold tabular-nums text-primary">{plannerLoading ? 'กำลังโหลด...' : formatCurrency(dailyExpenseTotal)}</span></div>
+                  <div className="text-sm text-secondary">เงินที่จัดสรรได้: <span className="font-numeric text-base font-bold tabular-nums text-primary">{formatCurrency(allocatable)}</span></div>
+                  {allocatable <= 0 ? <div className="flex items-center gap-space-1 rounded-sm border border-warn/25 bg-warn/10 p-space-3 text-sm text-warn"><Icons.AlertTriangle size={16} /> รายรับน้อยกว่าค่าใช้จ่าย ไม่สามารถจัดสรรได้</div> : (
                     <>
                       <div className="my-space-1 h-px bg-border-subtle" />
                       {visibleAllocations.map(({ goal, monthlyAlloc, monthsLeft, completionDate }) => {
@@ -693,7 +693,7 @@ export default function SavingsGoalTracker({
                           <div key={goal._id} className="flex flex-col gap-space-1 rounded-sm border border-border-subtle bg-surface-1 p-space-3">
                             <div className="text-sm font-semibold text-primary">{goal.goalName}{' '}<span className={`rounded-full border px-space-2 py-[2px] text-xs font-medium ${priorityInfo.tone}`}>{priorityInfo.label}</span></div>
                             {funded ? <div className="text-sm font-semibold text-pos">ครบแล้ว</div> : noAlloc ? <div className="text-xs text-neg">เดือนนี้ยังไม่ได้รับการจัดสรร</div> : (
-                              <div className="flex flex-wrap items-center gap-space-3 text-sm text-secondary"><span className="font-semibold text-accent">ออมเดือนนี้: {formatCurrency(monthlyAlloc)}</span><span className="text-tertiary">{formatCompletion(monthsLeft, completionDate)}</span></div>
+                              <div className="flex flex-wrap items-center gap-space-3 text-sm text-secondary"><span>ออมเดือนนี้: <span className="font-numeric font-semibold tabular-nums text-primary">{formatCurrency(monthlyAlloc)}</span></span><span className="text-tertiary">{formatCompletion(monthsLeft, completionDate)}</span></div>
                             )}
                           </div>
                         );
@@ -754,14 +754,14 @@ export default function SavingsGoalTracker({
             <div key={goal._id} className="rounded-md border border-border-default bg-surface-2 p-space-4">
               <div className="mb-space-2 flex flex-wrap items-center justify-between gap-space-2">
                 <div className="flex flex-wrap items-center gap-space-2">
-                  <span className="rounded-full border border-border-subtle bg-surface-3 px-space-2 py-[2px] text-xs text-secondary">{categoryInfo.label}</span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-3 px-space-2 py-[2px] text-xs text-secondary"><categoryInfo.Icon size={14} />{categoryInfo.label}</span>
                   <span className={`rounded-full border px-space-2 py-[2px] text-xs font-medium ${priorityInfo.tone}`}>{priorityInfo.label}</span>
                   <div className="inline-flex items-center gap-space-2"><label htmlFor={`card-alloc-${goal._id}`} className="text-xs text-tertiary">สัดส่วน</label><input id={`card-alloc-${goal._id}`} type="text" inputMode="decimal" className={`h-11 w-20 rounded-sm border border-border-interactive bg-surface-1 px-space-2 text-base text-primary outline-none ${FOCUS_RING}`} value={allocationInputs[goal._id] ?? ''} onChange={event => handleAllocationInputChange(goal._id, event.target.value)} placeholder="0" /><span className="text-xs text-secondary">%</span></div>
                 </div>
                 <div className="flex items-center gap-space-1">
                   <button className={`${ICON_BTN} hover:bg-surface-3`} onClick={() => openEdit(goal)} aria-label={`แก้ไข ${goal.goalName}`} type="button"><Icons.Edit size={16} /></button>
-                  {pct >= 100 && <button className={`${ICON_BTN} bg-pos/15 text-pos hover:bg-pos/25`} onClick={() => handleMarkComplete(goal)} aria-label={`ทำเครื่องหมายว่าสำเร็จ ${goal.goalName}`} type="button">✓</button>}
-                  <button ref={element => { trashButtonRefs.current[goal._id] = element; }} className={`${ICON_BTN} hover:bg-neg/15 hover:text-neg`} onClick={() => handleDelete(goal._id)} aria-label={`ลบ ${goal.goalName}`} type="button"><Icons.Trash size={16} /></button>
+                  {pct >= 100 && <button className={`${ICON_BTN} bg-pos/10 text-pos hover:bg-pos/10`} onClick={() => handleMarkComplete(goal)} aria-label={`ทำเครื่องหมายว่าสำเร็จ ${goal.goalName}`} type="button"><Icons.Check size={16} /></button>}
+                  <button ref={element => { trashButtonRefs.current[goal._id] = element; }} className={`${ICON_BTN} hover:bg-neg/10 hover:text-neg`} onClick={() => handleDelete(goal._id)} aria-label={`ลบ ${goal.goalName}`} type="button"><Icons.Trash size={16} /></button>
                 </div>
               </div>
 
@@ -798,10 +798,10 @@ export default function SavingsGoalTracker({
               <div className="mb-space-1 break-words text-base font-semibold text-primary">{goal.goalName}</div>
               {goal.description && <div className="mb-space-2 break-words text-sm text-secondary">{goal.description}</div>}
               <ProgressBar percent={pct} status={goal.status} />
-              <div className="mt-space-1 flex flex-wrap items-center justify-between gap-space-1 text-sm text-secondary"><span>ออมแล้ว: <strong className={`font-semibold ${current < 0 ? 'text-neg' : 'text-accent'}`}>{formatCurrency(current)}</strong></span><span className="text-tertiary">เป้า: {formatCurrency(target)}</span></div>
-              {remaining > 0 && <div className="mt-space-1 text-xs text-tertiary">ยังขาดอีก <strong className="font-semibold text-warn">{formatCurrency(remaining)}</strong></div>}
+              <div className="mt-space-1 flex flex-wrap items-center justify-between gap-space-1 text-sm text-secondary"><span>ออมแล้ว: <strong className={`font-numeric font-semibold tabular-nums ${current < 0 ? 'text-neg' : 'text-primary'}`}>{formatCurrency(current)}</strong></span><span className="text-tertiary">เป้า: <span className="font-numeric tabular-nums">{formatCurrency(target)}</span></span></div>
+              {remaining > 0 && <div className="mt-space-1 text-xs text-tertiary">ยังขาดอีก <strong className="font-numeric font-semibold tabular-nums text-warn">{formatCurrency(remaining)}</strong></div>}
               <GoalLoanWithdrawalLines goal={goal} selectedMonth={selectedMonth} />
-              {pct >= 100 && <div className="mt-space-2 text-center text-sm font-semibold text-pos">🎉 บรรลุเป้าหมายแล้ว!</div>}
+              {pct >= 100 && <div className="mt-space-2 flex items-center justify-center gap-1 text-center text-sm font-semibold text-pos"><Icons.Confetti size={16} /> บรรลุเป้าหมายแล้ว!</div>}
 
               {(() => {
                 const adjustments = goal.adjustments ?? [];
@@ -814,7 +814,7 @@ export default function SavingsGoalTracker({
                         <div className="flex min-w-0 flex-col">
                           <span className="text-xs text-tertiary">
                             รวมปรับยอด{' '}
-                            <strong className={`font-semibold tabular-nums ${adjustmentsTotal === 0 ? 'text-secondary' : adjustmentsTotal > 0 ? 'text-pos' : 'text-neg'}`}>
+                            <strong className={`font-numeric font-semibold tabular-nums ${adjustmentsTotal === 0 ? 'text-secondary' : adjustmentsTotal > 0 ? 'text-pos' : 'text-neg'}`}>
                               <span className="sr-only">{adjustmentsTotal >= 0 ? 'เพิ่มยอด ' : 'ลดยอด '}</span>
                               {adjustmentsTotal === 0 ? `±${formatCurrency(0)}` : `${adjustmentsTotal > 0 ? '+' : '−'}${formatCurrency(Math.abs(adjustmentsTotal))}`} ฿
                             </strong>
@@ -870,13 +870,13 @@ export default function SavingsGoalTracker({
         <details className="mt-space-5" open={completedOpen || hasGoalRestriction} onToggle={event => {
           if (!hasGoalRestriction) setCompletedOpen(event.currentTarget.open);
         }}>
-          <summary className={`cursor-pointer select-none py-space-2 text-sm font-medium text-secondary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>{completedOpen || hasGoalRestriction ? '▼' : '▶'} ✅ เป้าหมายที่สำเร็จแล้ว ({visibleCompletedGoals.length})</summary>
+          <summary className={`inline-flex cursor-pointer select-none items-center gap-1 py-space-2 text-sm font-medium text-secondary marker:content-none [&::-webkit-details-marker]:hidden ${FOCUS_RING}`}>{completedOpen || hasGoalRestriction ? <Icons.ChevronDown size={16} /> : <Icons.ChevronRight size={16} />} <Icons.CheckCircle size={16} /> เป้าหมายที่สำเร็จแล้ว ({visibleCompletedGoals.length})</summary>
           <div className="flex flex-col gap-space-4">{visibleCompletedGoals.map(goal => (
             <div key={goal._id} className="rounded-md border border-border-default bg-surface-2 p-space-4 opacity-60">
               <div className="mb-space-1 break-words text-base font-semibold text-primary">{goal.goalName}</div><ProgressBar percent={100} status="completed" />
-              <div className="mt-space-1 flex flex-wrap items-center justify-between gap-space-1 text-sm text-secondary"><span>ออมแล้ว: <strong className="font-semibold text-accent">{formatCurrency(goal.currentAmount || 0)}</strong></span><span className="text-tertiary">เป้า: {formatCurrency(goal.targetAmount || 0)}</span></div>
+              <div className="mt-space-1 flex flex-wrap items-center justify-between gap-space-1 text-sm text-secondary"><span>ออมแล้ว: <strong className="font-numeric font-semibold tabular-nums text-primary">{formatCurrency(goal.currentAmount || 0)}</strong></span><span className="text-tertiary">เป้า: <span className="font-numeric tabular-nums">{formatCurrency(goal.targetAmount || 0)}</span></span></div>
               <GoalLoanWithdrawalLines goal={goal} selectedMonth={selectedMonth} />
-              <div className="mt-space-2 text-center text-sm font-semibold text-pos">🎉 สำเร็จ</div>
+              <div className="mt-space-2 flex items-center justify-center gap-1 text-center text-sm font-semibold text-pos"><Icons.Confetti size={16} /> สำเร็จ</div>
             </div>
           ))}</div>
         </details>

@@ -1,5 +1,5 @@
 // BR-CC-044 / ADR-038 / I-5 — the "ค่างวดที่ต้องการ" override field in InstallmentPlanForm's loan mode.
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import InstallmentPlanForm from '../../src/frontend/components/InstallmentPlanForm';
 import { buildSchedule, getCurrentMonthKey } from '../../src/shared/utils/creditCardUtils';
@@ -45,6 +45,32 @@ function makeZeroPaidPlan(overrides: Record<string, unknown> = {}) {
 }
 
 describe('InstallmentPlanForm — loan installment payment override (I-5)', () => {
+  test('does not steal focus from an input selected before initial focus runs', () => {
+    jest.useFakeTimers();
+    const { unmount } = render(<InstallmentPlanForm open cards={[loan]} lockedCardId="cc_loan_1" />);
+    try {
+      const input = screen.getByLabelText(/ยอดเงินกู้/);
+      input.focus();
+      act(() => jest.advanceTimersByTime(40));
+      expect(input).toHaveFocus();
+    } finally {
+      unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  test('still focuses the first input when focus is outside', () => {
+    jest.useFakeTimers();
+    const { unmount } = render(<InstallmentPlanForm open cards={[loan]} lockedCardId="cc_loan_1" />);
+    try {
+      act(() => jest.advanceTimersByTime(40));
+      expect(screen.getByLabelText(/ชื่อสัญญา/)).toHaveFocus();
+    } finally {
+      unmount();
+      jest.useRealTimers();
+    }
+  });
+
   test('AC-LPO-15: visible in Case B when months > 1, hidden at months = 1 and in non-loan mode', async () => {
     const user = userEvent.setup();
     render(<InstallmentPlanForm open cards={[loan]} lockedCardId="cc_loan_1" />);

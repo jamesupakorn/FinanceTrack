@@ -253,7 +253,7 @@ function SheetBody({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-end justify-center bg-black/70 md:items-center md:p-space-5"
+      className="fixed inset-0 z-[120] flex items-end justify-center bg-scrim md:items-center md:p-space-5"
       onMouseDown={event => {
         // S-12: แตะพื้นหลังปิดได้เฉพาะเมื่อฟอร์มยังไม่ถูกแก้ และไม่ busy
         if (event.target === event.currentTarget && !busyRef.current && !dirty) onCancel();

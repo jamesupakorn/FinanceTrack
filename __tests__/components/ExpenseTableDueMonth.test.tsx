@@ -96,7 +96,7 @@ describe('ExpenseTable due-month placement (DP-AC-11)', () => {
     // Shopee's meta comes only from the 2026-10 fetch: the card chip and details button must render
     await waitFor(() => expect(within(document.querySelector(`tr[data-expense-key="${SHOPEE_KEY}"]`) as HTMLElement)
       .getByRole('button', { name: 'ดูรายละเอียด' })).toBeInTheDocument());
-    expect(within(document.querySelector(`tr[data-expense-key="${SHOPEE_KEY}"]`) as HTMLElement).getByText(/💳 Shopee SPayLater/)).toBeInTheDocument();
+    expect(within(document.querySelector(`tr[data-expense-key="${SHOPEE_KEY}"]`) as HTMLElement).getAllByText(/Shopee SPayLater/).length).toBeGreaterThan(0);
   });
 
   it('card details dialog subtitle shows the cycle month "รอบบิล ต.ค. 2569"', async () => {

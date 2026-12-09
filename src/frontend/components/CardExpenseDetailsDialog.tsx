@@ -92,7 +92,7 @@ export default function CardExpenseDetailsDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-end justify-center bg-black/70 md:items-center md:p-space-4"
+      className="fixed inset-0 z-[120] flex items-end justify-center bg-scrim md:items-center md:p-space-4"
       role="presentation"
       onClick={event => {
         if (event.target === event.currentTarget) onClose();
@@ -156,7 +156,7 @@ export default function CardExpenseDetailsDialog({
               {formatCurrency(breakdown.revolving.newSpend)} ฿
             </p>
             {breakdown.revolving.paymentAction === 'minimum' && (
-              <p className="mt-space-3 text-sm text-secondary">
+              <p className="mt-space-3 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">
                 ชำระขั้นต่ำแล้ว {formatCurrency(breakdown.revolving.minPaymentDue)} ฿
               </p>
             )}
