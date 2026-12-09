@@ -27,7 +27,7 @@ function baseProps(adjustments: SavingsGoalAdjustment[]) {
 it('renders newest-first and collapses to 5 rows with a show-all toggle', () => {
   const adjustments = Array.from({ length: 6 }, (_, i) => entry(`a${i}`, 100, `โน้ต ${i}`, `2026-11-0${i + 1}T00:00:00.000Z`));
   render(<SavingsGoalAdjustmentHistory {...baseProps(adjustments)} />);
-  fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (6)'));
+  fireEvent.click(screen.getByText('ประวัติการปรับยอด (6)'));
 
   const rows = screen.getAllByText(/^โน้ต \d$/);
   expect(rows).toHaveLength(5);
@@ -41,7 +41,7 @@ it('opens the inline delete-confirm strip and calls onRequestDelete/onConfirmDel
   const adjustments = [entry('a1', 500, 'โน้ตเดียว', '2026-11-01T00:00:00.000Z')];
   const props = baseProps(adjustments);
   const { rerender } = render(<SavingsGoalAdjustmentHistory {...props} />);
-  fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+  fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
 
   fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ตเดียว'));
   fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
@@ -59,7 +59,7 @@ it('focuses the card\'s "ปรับยอด" button once the last row is dele
   const adjustments = [entry('a1', 500, 'โน้ตเดียว', '2026-11-01T00:00:00.000Z')];
   const props = baseProps(adjustments);
   const { rerender } = render(<SavingsGoalAdjustmentHistory {...props} />);
-  fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+  fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
   fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ตเดียว'));
   fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
   rerender(<SavingsGoalAdjustmentHistory {...props} deletingId="a1" />);

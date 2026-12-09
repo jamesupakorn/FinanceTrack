@@ -369,12 +369,12 @@ function PlanRow({
               <Icons.ChevronDown size={16} />
             </span>
           </span>
-          <span className="block text-sm font-medium text-primary">{`งวดละ ${formatCurrency(plan.monthlyPayment)} ฿ · ชำระแล้ว ${plan.installmentsPaid}/${totalInstallments} งวด`}</span>
+          <span className="block font-[family-name:var(--font-numeric)] text-sm font-medium tabular-nums text-primary">{`งวดละ ${formatCurrency(plan.monthlyPayment)} ฿ · ชำระแล้ว ${plan.installmentsPaid}/${totalInstallments} งวด`}</span>
           <span aria-hidden="true" className="block h-2 overflow-hidden rounded-full bg-surface-3">
             <span className="block h-full rounded-full bg-accent transition-[width] duration-slow ease-graphite" style={{ width: `${plan.progressPercent}%` }} />
           </span>
-          {plan.status === PLAN_STATUS.COMPLETED && <span className={`${BADGE} border-pos/40 bg-pos/16 text-pos`}>✓ ผ่อนครบแล้ว</span>}
-          {cancelled && <span className={`${BADGE} border-neg/35 bg-neg/14 text-neg`}>ยกเลิกแผนแล้ว</span>}
+          {plan.status === PLAN_STATUS.COMPLETED && <span className={`${BADGE} border-pos/40 bg-pos/10 text-pos`}><Icons.Check size={14} /> ผ่อนครบแล้ว</span>}
+          {cancelled && <span className={`${BADGE} border-neg/35 bg-neg/10 text-neg`}>ยกเลิกแผนแล้ว</span>}
           {!settled && plan.nextUnpaid && (
             <span className="block text-xs text-secondary">
               {`งวดถัดไป ${plan.nextUnpaid.no}/${totalInstallments} · ${formatIsoDateTH(resolveCardDueDate(card, plan.nextUnpaid.dueMonth) || '')}`}
@@ -390,10 +390,10 @@ function PlanRow({
 
       {open && (
         <div id={detailId} className="mt-space-2 flex flex-col gap-space-1">
-          <span className="text-xs text-secondary">{`${isLoan ? 'ยอดเงินกู้' : 'ราคารวม'} ${formatCurrency(plan.totalPrice)} ฿ · ${totalInstallments} งวด`}</span>
-          <span className="text-xs text-secondary">{`คงเหลือ ${formatCurrency(plan.remainingPayable)} ฿`}</span>
+          <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-secondary">{`${isLoan ? 'ยอดเงินกู้' : 'ราคารวม'} ${formatCurrency(plan.totalPrice)} ฿ · ${totalInstallments} งวด`}</span>
+          <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-secondary">{`คงเหลือ ${formatCurrency(plan.remainingPayable)} ฿`}</span>
           <span className="text-xs text-secondary">{`ชำระแล้ว ${plan.progressPercent}%`}</span>
-          <span className="text-xs text-secondary">{describePlanInterest(plan)}</span>
+          <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-secondary">{describePlanInterest(plan)}</span>
 
           {/* C5 table — md+ */}
           <div className="mt-space-2 hidden overflow-x-auto md:block">
@@ -438,7 +438,7 @@ function PlanRow({
                   <span>{formatMonthKeyTH(row.dueMonth)}</span>
                 </div>
                 <span className="font-[family-name:var(--font-numeric)] text-base font-semibold tabular-nums text-primary">{formatCurrency(row.payment)}</span>
-                <span className="text-xs text-tertiary">
+                <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">
                   {`ต้น ${formatCurrency(row.principal)} · ดบ ${formatCurrency(row.interest)}`}
                 </span>
                 {renderPaidPill(row)}
@@ -661,7 +661,7 @@ export default function CreditCardDetail({
   if (!card) {
     return (
       <div className="flex flex-col items-center gap-space-3 rounded-md border border-dashed border-border-default bg-sunken px-space-5 py-space-7 text-center">
-        <Icons.AlertTriangle size={40} color="var(--color-neg, #F87171)" />
+        <Icons.AlertTriangle size={40} color="var(--neg)" />
         <h2 className="m-0 text-lg font-semibold text-primary">ไม่พบบัตรใบนี้</h2>
         <button type="button" className={BTN_GHOST} onClick={onBack}>กลับหน้าภาพรวม</button>
       </div>
@@ -767,7 +767,7 @@ export default function CreditCardDetail({
           {isLoan ? (
           <header
             className="flex flex-col gap-space-2 rounded-md border border-border-default border-l-4 bg-surface-1 p-space-4"
-            style={{ borderLeftColor: card.color || 'var(--color-accent, #D4A857)' }}
+            style={{ borderLeftColor: card.color || 'var(--accent)' }}
             data-testid="loan-detail-header"
           >
             <div className="flex items-center gap-space-2">
@@ -812,7 +812,7 @@ export default function CreditCardDetail({
             </span>
           </header>
           ) : (
-          <header className="flex flex-col gap-space-1 rounded-md border border-border-default border-l-4 bg-surface-1 p-space-4" style={{ borderLeftColor: card.color || 'var(--color-accent, #D4A857)' }}>
+          <header className="flex flex-col gap-space-1 rounded-md border border-border-default border-l-4 bg-surface-1 p-space-4" style={{ borderLeftColor: card.color || 'var(--accent)' }}>
             <div className="flex items-center gap-space-2">
               <BankIssuerMark card={card} size={28} />
               <h2 className={`${SECTION_TITLE} min-w-0 break-words`}>{card.name}</h2>
@@ -823,7 +823,7 @@ export default function CreditCardDetail({
             <span className="text-xs text-tertiary">{`สรุปยอด ${formatDayLabel(card.statementDay as number | string)} · ครบกำหนด ${formatDayLabel(card.dueDay as number | string)}`}</span>
             {creditLimit > 0 && (
               <>
-                <span className="mt-space-1 text-sm text-secondary">{`ใช้ไป ${formatCurrency(card.remainingPrincipal || 0)} / ${formatCurrency(creditLimit)} ฿`}</span>
+                <span className="mt-space-1 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">{`ใช้ไป ${formatCurrency(card.remainingPrincipal || 0)} / ${formatCurrency(creditLimit)} ฿`}</span>
                 <div className="h-2 overflow-hidden rounded-full bg-surface-3">
                   <div
                     className={`h-full rounded-full transition-[width] duration-slow ease-graphite ${utilisation >= 80 ? 'bg-neg' : 'bg-accent'}`}
@@ -831,17 +831,17 @@ export default function CreditCardDetail({
                   />
                 </div>
                 <span className="text-xs text-secondary">{`${utilisation.toFixed(1)}%`}</span>
-                <span className="text-sm text-secondary">{`คงเหลือ ${formatCurrency(card.availableCredit || 0)} ฿`}</span>
+                <span className="font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">{`คงเหลือ ${formatCurrency(card.availableCredit || 0)} ฿`}</span>
               </>
             )}
-            <span className="text-sm text-secondary">{`หนี้คงเหลือรวม ${formatCurrency(card.remainingPayable)} ฿`}</span>
+            <span className="font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">{`หนี้คงเหลือรวม ${formatCurrency(card.remainingPayable)} ฿`}</span>
             {/* แยกที่มาให้ชัด มิฉะนั้นตัวเลขรวมจะอธิบายไม่ได้เมื่อมีสองแหล่งป้อนเข้ามา */}
             {Number(card.revolvingDue) > 0 && (
-              <span className="text-xs text-tertiary">{`ผ่อนชำระ ${formatCurrency(card.installmentPayable || 0)} · ยอดหมุนเวียน ${formatCurrency(card.revolvingDue || 0)}`}</span>
+              <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">{`ผ่อนชำระ ${formatCurrency(card.installmentPayable || 0)} · ยอดหมุนเวียน ${formatCurrency(card.revolvingDue || 0)}`}</span>
             )}
             {/* เครดิตแคชแบคแสดงแยก ไม่หักจากหนี้คงเหลือ/วงเงิน (N-1, BR-CC-031) */}
             {Number(card.revolvingCredit) > 0 && (
-              <span className="text-xs text-pos">{`เครดิตแคชแบค ${formatCurrency(card.revolvingCredit || 0)}`}</span>
+              <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-pos">{`เครดิตแคชแบค ${formatCurrency(card.revolvingCredit || 0)}`}</span>
             )}
           </header>
           )}

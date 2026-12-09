@@ -25,7 +25,6 @@ import { formatMonthKeyTH } from '../../shared/utils/dateUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { buildMonthEvents } from '../../shared/utils/frontend/expenseEvents';
 import { Icons } from './Icons';
-import styles from '../styles/ExpenseCalendar.module.css';
 
 type CalendarData = ReturnType<typeof buildMonthEvents>;
 type CalendarEvent = CalendarData['unscheduledEvents'][number];
@@ -71,6 +70,35 @@ const PILL_BASE = `w-full min-h-11 rounded-sm border px-space-3 py-space-2 text-
 const PAID_PILL = `${PILL_BASE} border-border-interactive bg-surface-2 text-secondary`;
 const PAID_PILL_ON = `${PILL_BASE} border-pos/60 bg-pos/10 text-pos`;
 const BUSY = 'opacity-60';
+
+// D3: ย้ายออกจาก ExpenseCalendar.module.css ที่ถูกลบแล้ว (ดู .pipeline/changes.md) — breakpoint เดียว
+// ที่เพิ่มคือ 768px เดิม (`max-md:`) ทุกชื่อ CSS class เดิมกลายเป็น const ชื่อเดียวกันเพื่อ grep ตามรอยเดิมได้
+const CALENDAR_WRAP = '@container bg-transparent p-0 max-md:p-space-1';
+const CALENDAR_NAV = 'flex items-center justify-between gap-space-3 mb-space-4';
+const CALENDAR_MONTH = 'text-[1.05rem] font-bold text-primary';
+const CALENDAR_LAYOUT = 'grid grid-cols-1 items-start gap-space-5 md:grid-cols-[minmax(240px,1fr)_minmax(0,320px)] @max-[700px]:grid-cols-1';
+const CALENDAR_GRID = 'grid grid-cols-7 min-w-0 gap-1 max-md:gap-px @max-[700px]:gap-0.5';
+const CALENDAR_WEEKDAY = 'py-1.5 text-center text-xs text-tertiary';
+const CALENDAR_CELL = 'flex min-h-[64px] min-w-0 flex-col items-start gap-1 rounded-sm border border-border-subtle bg-surface-2 p-1.5 text-left text-primary max-md:min-h-[52px] max-md:p-1 @max-[700px]:min-h-[52px] @max-[700px]:p-1';
+const CALENDAR_CELL_EMPTY = 'cursor-default border-transparent bg-transparent';
+const CALENDAR_CELL_TODAY = 'shadow-[inset_0_0_0_2px_var(--accent)]';
+const CALENDAR_CELL_SELECTED = 'border-accent bg-accent-muted';
+const CALENDAR_DAY_NUM = 'text-[0.82rem] font-semibold';
+const CALENDAR_DAY_OVERDUE = 'text-neg';
+const CALENDAR_DOTS = 'flex flex-wrap gap-[3px]';
+const DOT_DUE = 'h-2.5 w-2.5 shrink-0 rounded-full box-border bg-[var(--dot-color,var(--accent))] shadow-[0_0_0_1px_var(--text-tertiary)]';
+const DOT_STATEMENT = 'h-2.5 w-2.5 shrink-0 rounded-full box-border border-2 border-[var(--dot-color,var(--accent))] bg-transparent shadow-[0_0_0_1px_var(--text-tertiary),inset_0_0_0_1px_var(--text-tertiary)]';
+const CALENDAR_CHIP = 'max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[0.68rem] text-secondary max-md:hidden @max-[700px]:hidden';
+const CALENDAR_LEGEND = 'mt-[14px] flex flex-wrap gap-space-3 text-[0.78rem] text-secondary';
+const LEGEND_ITEM = 'inline-flex items-center gap-1.5';
+const DAY_DETAIL = 'flex flex-col gap-2.5 self-stretch overflow-y-auto';
+const DAY_DETAIL_TITLE = 'm-0 text-[0.95rem] font-bold text-primary';
+const CALENDAR_FOOTER = 'mt-[14px] border-t border-border-default pt-space-3 text-sm text-secondary';
+const CALENDAR_FOOTER_TOTAL = 'text-[1.05rem] font-bold text-primary';
+const OUT_OF_WINDOW_NOTICE = 'mb-space-4 flex items-start gap-2.5 rounded-md border border-border-default bg-surface-2 px-[14px] py-space-3';
+const REVOLVING_EVENT_ACTIONS = 'flex gap-space-2 max-md:flex-col';
+const UNSCHEDULED_TRAY = 'mt-1.5 flex flex-col gap-space-2';
+const UNSCHEDULED_TOGGLE = 'min-h-11 self-start border-0 bg-transparent py-2 text-[0.82rem] font-semibold text-secondary hover:text-primary';
 
 function eventCardClass(color: string | undefined): string {
   return color ? EVENT_CARD : `${EVENT_CARD} border-l-border-default`;
@@ -208,8 +236,8 @@ export default function ExpenseCalendar({
   const outOfWindowCopy = windowState === 'in-window' ? null : OUT_OF_WINDOW_COPY[windowState];
 
   return (
-    <div className={styles.calendarWrap}>
-      <div className={styles.calendarNav}>
+    <div className={CALENDAR_WRAP}>
+      <div className={CALENDAR_NAV}>
         <button
           type="button"
           className={NAV_BUTTON}
@@ -218,7 +246,7 @@ export default function ExpenseCalendar({
         >
           <Icons.ChevronLeft size={18} />
         </button>
-        <span className={styles.calendarMonth}>{formatMonthKeyTH(monthKey)}</span>
+        <span className={CALENDAR_MONTH}>{formatMonthKeyTH(monthKey)}</span>
         <button
           type="button"
           className={NAV_BUTTON}
@@ -230,33 +258,33 @@ export default function ExpenseCalendar({
       </div>
 
       {outOfWindowCopy && (
-        <div className={styles.outOfWindowNotice} role="status">
+        <div className={OUT_OF_WINDOW_NOTICE} role="status">
           <span aria-hidden="true"><Icons.AlertTriangle size={16} color="var(--info)" /></span>
           <div>
-            <p>{outOfWindowCopy.title}</p>
-            <p>{outOfWindowCopy.detail}</p>
+            <p className="m-0 font-semibold text-primary">{outOfWindowCopy.title}</p>
+            <p className="m-0 text-[0.8rem] leading-[1.5] text-secondary">{outOfWindowCopy.detail}</p>
           </div>
         </div>
       )}
 
-      <div className={styles.calendarLayout}>
+      <div className={CALENDAR_LAYOUT}>
         <div>
           <div
-            className={styles.calendarGrid}
+            className={CALENDAR_GRID}
             role="grid"
             aria-label={`ปฏิทินค่าใช้จ่าย ${formatMonthKeyTH(monthKey)}`}
             ref={gridRef}
             onKeyDown={handleGridKeyDown}
           >
             {WEEKDAY_LABELS.map(label => (
-              <div key={label} className={styles.calendarWeekday} role="columnheader">{label}</div>
+              <div key={label} className={CALENDAR_WEEKDAY} role="columnheader">{label}</div>
             ))}
             {rows.map((week, weekIndex) => week.map((day, dayIndex) => {
               if (day === null) {
                 return (
                   <div
                     key={`empty-${weekIndex}-${dayIndex}`}
-                    className={`${styles.calendarCell} ${styles.calendarCellEmpty}`}
+                    className={`${CALENDAR_CELL} ${CALENDAR_CELL_EMPTY}`}
                     role="gridcell"
                     aria-hidden="true"
                   />
@@ -281,60 +309,60 @@ export default function ExpenseCalendar({
                   tabIndex={isSelected ? 0 : -1}
                   aria-current={isSelected ? 'date' : undefined}
                   aria-label={buildCellLabel(day)}
-                  className={`${styles.calendarCell} ${isToday ? styles.calendarCellToday : ''} ${isSelected ? styles.calendarCellSelected : ''} ${FOCUS_RING}`}
+                  className={`${CALENDAR_CELL} ${isToday ? CALENDAR_CELL_TODAY : ''} ${isSelected ? CALENDAR_CELL_SELECTED : ''} ${FOCUS_RING}`}
                   onClick={() => setSelectedDay(day)}
                 >
-                  <span className={`${styles.calendarDayNum} ${hasOverdueUnpaid ? styles.calendarDayOverdue : ''}`}>
-                    {hasOverdueUnpaid ? `⚠ ${day}` : day}
+                  <span className={`${CALENDAR_DAY_NUM} ${hasOverdueUnpaid ? CALENDAR_DAY_OVERDUE : ''}`}>
+                    {hasOverdueUnpaid ? <><Icons.AlertTriangle size={14} /> {day}</> : day}
                   </span>
-                  <span className={styles.calendarDots}>
+                  <span className={CALENDAR_DOTS}>
                     {events.map(event => (
                       <span
                         key={event.key}
-                        className={event.type === 'expense' ? styles.dotDue : styles.dotStatement}
+                        className={event.type === 'expense' ? DOT_DUE : DOT_STATEMENT}
                         style={{ '--dot-color': String(event.card?.color || 'var(--accent)') } as CSSProperties}
                       />
                     ))}
                   </span>
                   {dueEvents.slice(0, MAX_INLINE_CHIPS).map(event => (
-                    <span key={`chip-${event.key}`} className={styles.calendarChip}>
+                    <span key={`chip-${event.key}`} className={CALENDAR_CHIP}>
                       {`${event.name} · ${formatCurrency(event.amount ?? 0)}`}
                     </span>
                   ))}
                   {dueEvents.length > MAX_INLINE_CHIPS && (
-                    <span className={styles.calendarChip}>{`+${dueEvents.length - MAX_INLINE_CHIPS}`}</span>
+                    <span className={CALENDAR_CHIP}>{`+${dueEvents.length - MAX_INLINE_CHIPS}`}</span>
                   )}
                 </button>
               );
             }))}
           </div>
 
-          <div className={styles.calendarLegend}>
-            <span className={styles.legendItem}>
-              <span className={styles.dotDue} style={{ '--dot-color': 'var(--accent)' } as CSSProperties} /> ครบกำหนดชำระ
+          <div className={CALENDAR_LEGEND}>
+            <span className={LEGEND_ITEM}>
+              <span className={DOT_DUE} style={{ '--dot-color': 'var(--accent)' } as CSSProperties} /> ครบกำหนดชำระ
             </span>
-            <span className={styles.legendItem}>
-              <span className={styles.dotStatement} style={{ '--dot-color': 'var(--accent)' } as CSSProperties} /> วันสรุปยอด
+            <span className={LEGEND_ITEM}>
+              <span className={DOT_STATEMENT} style={{ '--dot-color': 'var(--accent)' } as CSSProperties} /> วันสรุปยอด
             </span>
             {cards.map(card => (
-              <span key={card.id} className={styles.legendItem}>
+              <span key={card.id} className={LEGEND_ITEM}>
                 <span className={CHIP} style={{ backgroundColor: String(card.color || 'var(--accent)') }} aria-hidden="true" /> {card.name}
               </span>
             ))}
           </div>
 
-          <div className={styles.calendarFooter}>
-            <div className={styles.calendarFooterTotal}>{`รวมเดือนนี้ ${formatCurrency(monthTotals.total)} บาท`}</div>
+          <div className={CALENDAR_FOOTER}>
+            <div className={CALENDAR_FOOTER_TOTAL}>{`รวมเดือนนี้ ${formatCurrency(monthTotals.total)} บาท`}</div>
             <span>{`ชำระแล้ว ${formatCurrency(monthTotals.paid)} · คงเหลือ ${formatCurrency(monthTotals.remaining)}`}</span>
           </div>
         </div>
 
         {(showDayDetail || unscheduledEvents.length > 0) && (
-        <div className={styles.dayDetail}>
+        <div className={DAY_DETAIL} data-testid="day-detail">
           {showDayDetail && selectedIsoDate && (
-            <h3 className={styles.dayDetailTitle}>
+            <h3 className={DAY_DETAIL_TITLE}>
               {formatIsoDateTH(selectedIsoDate)}
-              {selectedEvents.length > 0 && <span> ({selectedEvents.length} รายการ)</span>}
+              {selectedEvents.length > 0 && <span className="text-[0.82rem] font-normal text-tertiary"> ({selectedEvents.length} รายการ)</span>}
             </h3>
           )}
           {!showDayDetail ? null : selectedEvents.length === 0 ? (
@@ -370,7 +398,7 @@ export default function ExpenseCalendar({
                 <div key={event.key} className={wrapperClass} style={eventCardColor ? { borderLeftColor: eventCardColor } : undefined}>
                   <div className="flex flex-wrap items-baseline justify-between gap-space-3">
                     <span className={`inline-flex items-center gap-space-2 font-semibold ${strongText}`}>
-                      {event.paid && '✓ '}
+                      {event.paid && <Icons.Check size={16} />}
                       {event.card && (
                         <span className={CHIP} style={{ backgroundColor: eventCardColor || 'var(--accent)' }} aria-hidden="true" />
                       )}
@@ -395,15 +423,15 @@ export default function ExpenseCalendar({
                       disabled={busy || plan?.status === PLAN_STATUS.CANCELLED}
                       onClick={() => onToggleInstallment?.(event)}
                     >
-                      {busy ? 'กำลังบันทึก...' : (event.paid ? '✓ ชำระแล้ว' : 'ยังไม่ชำระ — แตะเพื่อยืนยัน')}
+                      {busy ? 'กำลังบันทึก...' : (event.paid ? <><Icons.Check size={16} /> ชำระแล้ว</> : 'ยังไม่ชำระ — แตะเพื่อยืนยัน')}
                     </button>
                   )}
 
                   {event.source === 'revolving' && !event.paid && (
-                    <div className={styles.revolvingEventActions}>
+                    <div className={REVOLVING_EVENT_ACTIONS}>
                       <button
                         type="button"
-                        className={pillClass(false, busy)}
+                        className={`${pillClass(false, busy)} flex-1`}
                         disabled={busy}
                         onClick={() => onRevolvingFull?.(event)}
                       >
@@ -411,7 +439,7 @@ export default function ExpenseCalendar({
                       </button>
                       <button
                         type="button"
-                        className={pillClass(false, busy)}
+                        className={`${pillClass(false, busy)} flex-1`}
                         disabled={busy}
                         onClick={() => onRevolvingMinimum?.(event)}
                       >
@@ -436,14 +464,14 @@ export default function ExpenseCalendar({
           )}
 
           {unscheduledEvents.length > 0 && (
-            <div className={styles.unscheduledTray}>
+            <div className={UNSCHEDULED_TRAY}>
               <button
                 type="button"
-                className={`${styles.unscheduledToggle} ${FOCUS_RING}`}
+                className={`${UNSCHEDULED_TOGGLE} ${FOCUS_RING}`}
                 onClick={() => setUnscheduledOpen(open => !open)}
                 aria-expanded={unscheduledOpen}
               >
-                {`${unscheduledOpen ? '▾' : '▸'} ไม่ระบุวันครบกำหนด (${unscheduledEvents.length})`}
+                {unscheduledOpen ? <Icons.ChevronDown size={16} /> : <Icons.ChevronRight size={16} />}{` ไม่ระบุวันครบกำหนด (${unscheduledEvents.length})`}
               </button>
               {unscheduledOpen && unscheduledEvents.map(event => (
                 <div key={event.key} className={eventCardClass(event.card?.color as string | undefined)} style={event.card?.color ? { borderLeftColor: event.card.color as string } : undefined}>

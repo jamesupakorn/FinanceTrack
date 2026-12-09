@@ -172,7 +172,7 @@ export default function CreditCardPlansBreakdown({ id, cards, plans, totalPlans,
                               <span aria-hidden="true" className="mt-[2px] text-tertiary"><Icons.ChevronRight size={16} /></span>
                             </span>
                           </span>
-                          <span className="block break-words text-xs text-secondary">{detail}</span>
+                          <span className="block break-words font-[family-name:var(--font-numeric)] text-xs tabular-nums text-secondary">{detail}</span>
                         </button>
                       </li>
                     );

@@ -361,7 +361,7 @@ export default function Layout({
       </nav>
 
       {moreSheetOpen && (
-        <div className="fixed inset-0 z-[150] flex items-end bg-[rgba(2,6,23,0.62)]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMoreSheetOpen(false); }}>
+        <div className="fixed inset-0 z-[150] flex items-end bg-scrim" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMoreSheetOpen(false); }}>
           <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="เมนูเพิ่มเติม" className="flex w-full animate-[sheetSlideUp_180ms_cubic-bezier(0.22,1,0.36,1)] flex-col gap-[2px] rounded-t-lg border border-b-0 border-border-default bg-surface-3 p-space-3 pb-[calc(env(safe-area-inset-bottom,0px)+16px)]">
             <div className="mx-auto mb-space-3 mt-space-1 h-1 w-10 rounded-full bg-border-interactive" aria-hidden="true" />
             {sheetNavItems.map((item, index) => (

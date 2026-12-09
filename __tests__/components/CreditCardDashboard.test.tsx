@@ -275,7 +275,7 @@ describe('CreditCardDashboard upcoming groups', () => {
     expect(onAddCard).toHaveBeenCalledTimes(1);
 
     rerender(<CreditCardDashboard cards={[makeCard('cc_no_due')]} />);
-    expect(screen.getByText('ไม่มีรายการครบกำหนดใน 7 วันนี้ 🎉')).toBeInTheDocument();
+    expect(screen.getByText('ไม่มีรายการครบกำหนดใน 7 วันนี้')).toBeInTheDocument();
   });
 });
 
@@ -304,7 +304,7 @@ describe('CreditCardDashboard upcoming groups: cross-month cards', () => {
     const card = shopee();
     renderDashboard([card], [makePlan('plan_sp', card.id, [{ dueMonth: '2026-10', payment: 250 }])]);
     expect(screen.queryByRole('list', { name: LIST })).not.toBeInTheDocument();
-    expect(screen.getByText('ไม่มีรายการครบกำหนดใน 7 วันนี้ 🎉')).toBeInTheDocument();
+    expect(screen.getByText('ไม่มีรายการครบกำหนดใน 7 วันนี้')).toBeInTheDocument();
   });
 
   it('small dueDay (EOM/3, today 28 Nov): unpaid payable Oct entry replaces the Nov entry that is inside the window', () => {

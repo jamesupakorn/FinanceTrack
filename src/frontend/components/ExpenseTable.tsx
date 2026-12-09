@@ -41,6 +41,7 @@ import { expenseAPI, creditCardAPI, savingsLedgerAPI } from '../../shared/utils/
 import { useSession } from '../contexts/SessionContext';
 import { useListCriteria } from '../contexts/ListViewContext';
 import { showToast } from '../../shared/utils/frontend/toast';
+import { buildDraftSnapshot, isDraftRow, type DraftSnapshot } from '../../shared/utils/frontend/draftRows';
 import { Icons } from './Icons';
 import CardTotalPaymentDialog from './CardTotalPaymentDialog';
 import CardExpenseDetailsDialog from './CardExpenseDetailsDialog';
@@ -146,12 +147,30 @@ const SELECT = `h-11 w-full rounded-sm border border-border-interactive bg-surfa
 const REMOVE_BTN = `flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border-interactive bg-surface-2 text-neg ${FOCUS_RING}`;
 const CARD = 'rounded-md border border-border-default bg-surface-1 p-space-4 shadow-elev-1';
 
+// Draft ink (UX_SPEC §5.2, D6) — see IncomeTable.tsx for the full rationale comment. Derived
+// cci_/ccr_/slr_ rows are never passed to isDraftRow (E9) — they're read-only, not user edits.
+const draftRuleStyle = { borderLeftStyle: 'dashed' as const, borderLeftWidth: '2px', borderLeftColor: 'var(--warn)' };
+const DRAFT_CHIP = 'mt-space-2 inline-flex w-fit items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-space-2 py-[2px] text-xs font-medium text-primary';
+function DraftChip() {
+  return (
+    <span className={DRAFT_CHIP}>
+      <Icons.PencilSimple size={12} color="var(--warn)" />
+      ยังไม่ได้บันทึก
+    </span>
+  );
+}
+// paid is excluded (ADR-028); name/actual/account/dueDay are the editable signature for an
+// ordinary user row.
+const expenseFieldsOf = (row: ExpenseRow): Record<string, unknown> => (
+  { name: row.name ?? '', actual: row.actual ?? '', account: row.account ?? '', dueDay: row.dueDay ?? '' }
+);
+
 const DUE_BADGE_TONE: Record<DueStatus, string> = {
   overdue: 'border-neg/40 bg-neg/10 text-neg',
   dueToday: 'border-warn/40 bg-warn/10 text-warn',
   dueSoon: 'border-info/40 bg-info/10 text-info',
   future: 'border-pos/35 bg-pos/10 text-pos',
-  done: 'border-pos/40 bg-pos/15 text-pos',
+  done: 'border-pos/40 bg-pos/10 text-pos',
   none: 'border-dashed border-border-default text-secondary'
 };
 
@@ -283,6 +302,15 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
   const { currentUser } = useSession();
   const shouldShowAccountTable = Boolean(currentUser?.id);
 
+  // Draft ink snapshot (D6, §5.2) — see IncomeTable.tsx for the full rationale comment. Built only
+  // from ordinary user rows: derived cci_/ccr_ rows and read-only slr_ rows are excluded (E9) — a
+  // row is only a "section save" concern if the section's save path can actually persist it.
+  const draftSnapshotRef = useRef<DraftSnapshot>(new Map());
+  const buildExpenseSnapshot = (values: ExpenseValues): DraftSnapshot => {
+    const userKeys = Object.keys(values).filter(key => !isCreditCardRowKey(key) && !isSavingsLoanRepaymentRowKey(key));
+    return buildDraftSnapshot(userKeys, key => key, key => expenseFieldsOf(values[key] || {}));
+  };
+
   useEffect(() => {
     if (!pendingScrollKey) return undefined;
     const tryScroll = () => {
@@ -321,6 +349,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
       setPersistedKeys([]);
       setLoadedMonth(null);
       setExpenseLoadRevision(revision => revision + 1);
+      draftSnapshotRef.current = new Map();
       return;
     }
     setIsLoading(true);
@@ -333,6 +362,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
         setBankAccounts(mergedAccounts);
         setPersistedKeys(formatted.persistedKeys || []);
         setLoadedMonth(selectedMonth);
+        draftSnapshotRef.current = buildExpenseSnapshot(formatted.values as ExpenseValues || {});
       })
       .catch(error => {
         console.error('Error loading expense data:', error);
@@ -341,6 +371,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
         setBankAccounts(toBankAccountNames(currentUser?.bankAccounts));
         setPersistedKeys(formatted.persistedKeys || []);
         setLoadedMonth(selectedMonth);
+        draftSnapshotRef.current = buildExpenseSnapshot(formatted.values as ExpenseValues || {});
       })
       .finally(() => {
         setExpenseLoadRevision(revision => revision + 1);
@@ -697,6 +728,9 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
       const mergedAccounts = toBankAccountNames([...monthAccounts, ...(currentUser?.bankAccounts || [])]);
       setBankAccounts(mergedAccounts);
       setPersistedKeys(formatted.persistedKeys || []);
+      // §5.2: retake the snapshot only after a successful save (E7) — the catch block below
+      // leaves draftSnapshotRef untouched on failure, so rows stay draft.
+      draftSnapshotRef.current = buildExpenseSnapshot(formatted.values as ExpenseValues || {});
       expenseProjection.refresh();
       showToast('บันทึกค่าใช้จ่ายสำเร็จ');
       onSaved?.();
@@ -1021,9 +1055,9 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
                     return <Fragment key={item}>
                       {item === firstCreditCardKey && <tr><td className="border-t border-dashed border-border-default p-space-3 text-xs font-medium text-tertiary" colSpan={5}>{cardGroupLabel}</td></tr>}
                       <tr className="border-b border-border-subtle bg-info/5" data-expense-key={item}>
-                        <td className="p-space-3 align-middle"><span className="flex items-center gap-space-2 text-secondary" title={displayName}><span aria-hidden="true">🔒</span>{displayName}</span>{cycleCaption(row)}{meta && <div className="mt-space-1 flex flex-col gap-space-1"><span className="inline-flex w-fit items-center gap-1 rounded-full border border-info/35 bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">💳 {meta.cardName}</span><Link href={`/credits?card=${meta.cardId}`} className={`inline-flex min-h-11 items-center text-xs text-accent underline-offset-2 hover:underline ${FOCUS_RING}`}>จัดการที่หน้าบัตร & สินเชื่อ →</Link></div>}</td>
+                        <td className="p-space-3 align-middle"><span className="flex items-center gap-space-2 text-secondary" title={displayName}><Icons.Lock size={16} />{displayName}</span>{cycleCaption(row)}{meta && <div className="mt-space-1 flex flex-col gap-space-1"><span className="inline-flex w-fit items-center gap-1 rounded-full border border-info/35 bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info"><Icons.CreditCard size={16} /> {meta.cardName}</span><Link href={`/credits?card=${meta.cardId}`} className={`inline-flex min-h-11 items-center text-xs text-accent underline-offset-2 hover:underline ${FOCUS_RING}`}>จัดการที่หน้าบัตร & สินเชื่อ →</Link></div>}</td>
                         <td className="p-space-3 text-right align-middle"><div className="flex flex-col items-end"><span className="font-[family-name:var(--font-numeric)] tabular-nums text-secondary">{formatCurrency(row.actual)}</span>{cardDetails(item, row, meta)}</div></td><td className="p-space-3 align-middle text-secondary">{selectedAccount}</td><td className="p-space-3 align-middle text-secondary">{formatRowDueText(row, selectedMonth) || 'ไม่ระบุ'}</td>
-                        <td className="p-space-3 text-center align-middle"><button type="button" className={`mx-auto flex h-11 items-center gap-space-2 rounded-full border px-space-3 text-xs font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-2 text-secondary'}`} onClick={() => isLoanRow ? openLoanRowAction(item, paid) : handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={isLoanRow ? undefined : paid}>{isLoanRow ? (paid ? '✓ จ่ายแล้ว · แก้ยอด' : 'บันทึกยอดชำระ') : paid ? '✓ จ่ายแล้ว' : '○ ยังไม่จ่าย'}</button></td>
+                        <td className="p-space-3 text-center align-middle"><button type="button" className={`mx-auto flex h-11 items-center gap-space-2 rounded-full border px-space-3 text-xs font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/10 text-pos' : 'border-border-interactive bg-surface-2 text-secondary'}`} onClick={() => isLoanRow ? openLoanRowAction(item, paid) : handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={isLoanRow ? undefined : paid}>{isLoanRow ? (<>{paid && <Icons.Check size={16} />} {paid ? 'จ่ายแล้ว · แก้ยอด' : 'บันทึกยอดชำระ'}</>) : (<>{paid ? <Icons.Check size={16} /> : <Icons.Circle size={16} />} {paid ? 'จ่ายแล้ว' : 'ยังไม่จ่าย'}</>)}</button></td>
                       </tr>
                     </Fragment>;
                   }
@@ -1033,25 +1067,26 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
                       {item === firstRepaymentKey && <tr><td className="border-t border-dashed border-border-default p-space-3 text-xs font-medium text-tertiary" colSpan={5}>คืนเงินกู้ (เงินออม) · แก้ไข/ลบไม่ได้</td></tr>}
                       <tr className="border-b border-border-subtle bg-info/5" data-expense-key={item}>
                         <td className="p-space-3 align-middle">
-                          <span className="flex items-center gap-space-2 text-secondary" title={displayName}><span aria-hidden="true">🔒</span>{displayName}</span>
+                          <span className="flex items-center gap-space-2 text-secondary" title={displayName}><Icons.Lock size={16} />{displayName}</span>
                           <div className="mt-space-1 flex flex-col gap-space-1">
-                            <span className="inline-flex w-fit items-center gap-1 rounded-full border border-info/35 bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">คืนเงินกู้ (เงินออม)</span>
+                            <span className="inline-flex w-fit items-center gap-1 rounded-full border border-info/35 bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">คืนเงินกู้ (เงินออม)</span>
                             <Link href="/workspace/savings#savings-ledger" className={`inline-flex min-h-11 items-center text-xs text-accent underline-offset-2 hover:underline ${FOCUS_RING}`}>ดูรายการยืมที่หน้าเงินออม →</Link>
                           </div>
                         </td>
                         <td className="p-space-3 text-right align-middle"><span className="font-[family-name:var(--font-numeric)] tabular-nums text-secondary">{formatCurrency(row.actual)}</span></td>
                         <td className="p-space-3 align-middle text-secondary">{selectedAccount}</td>
                         <td className="p-space-3 align-middle text-secondary">{formatRowDueText(row, selectedMonth) || 'ไม่ระบุ'}</td>
-                        <td className="p-space-3 text-center align-middle"><span className="inline-flex items-center gap-space-2 text-xs font-semibold text-pos" aria-label="จ่ายแล้ว (แก้ไขไม่ได้)">✓ จ่ายแล้ว</span></td>
+                        <td className="p-space-3 text-center align-middle"><span className="inline-flex items-center gap-space-2 text-xs font-semibold text-pos" aria-label="จ่ายแล้ว (แก้ไขไม่ได้)"><Icons.Check size={16} /> จ่ายแล้ว</span></td>
                       </tr>
                     </Fragment>;
                   }
+                  const isDraft = isDraftRow(item, draftSnapshotRef.current, key => key, key => expenseFieldsOf(editExpense[key] || {}));
                   return <tr key={item} className={`border-b border-border-subtle last:border-b-0 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)] ${arrivalFocusKey === item ? 'focus:outline-none' : ''} ${arrivalHighlightKey === item ? 'outline outline-2 outline-accent -outline-offset-2' : ''}`} data-expense-key={item} tabIndex={arrivalFocusKey === item ? -1 : undefined}>
-                    <td className="p-space-3 align-middle"><div className="flex min-w-0 items-center gap-space-3"><input type="text" value={String(displayName)} onChange={event => handleExpenseChange(item, 'name', event.target.value)} onBlur={event => handleExpenseBlur(item, 'name', event.target.value)} className={`${INPUT} flex-1`} placeholder="ชื่อรายการ" /><button type="button" className={REMOVE_BTN} onClick={() => handleDeleteExpenseItem(item)} aria-label={`ลบ ${displayName}`}><Icons.X size={16} /></button></div></td>
+                    <td className="p-space-3 align-middle" style={isDraft ? draftRuleStyle : undefined}><div className="flex min-w-0 flex-col gap-space-2"><div className="flex min-w-0 items-center gap-space-3"><input type="text" value={String(displayName)} onChange={event => handleExpenseChange(item, 'name', event.target.value)} onBlur={event => handleExpenseBlur(item, 'name', event.target.value)} className={`${INPUT} flex-1`} placeholder="ชื่อรายการ" /><button type="button" className={REMOVE_BTN} onClick={() => handleDeleteExpenseItem(item)} aria-label={`ลบ ${displayName}`}><Icons.X size={16} /></button></div>{isDraft && <DraftChip />}</div></td>
                     <td className="p-space-3 align-middle"><input type="text" inputMode="decimal" value={String(row.actual ?? '')} onChange={event => handleNumberInput(event.target.value, value => handleExpenseChange(item, 'actual', value))} onBlur={event => handleNumberBlur(event.target.value, value => handleExpenseBlur(item, 'actual', value))} onFocus={handleAmountInputFocus} aria-label={fieldLabel('จำนวนเงินรายจ่าย', item)} className={`${INPUT} text-right font-[family-name:var(--font-numeric)] tabular-nums`} /></td>
                     <td className="p-space-3 align-middle"><select value={selectedAccount} onChange={event => handleExpenseChange(item, 'account', event.target.value)} aria-label={fieldLabel('บัญชีที่ใช้จ่าย', item)} className={SELECT}>{bankAccounts.map(account => <option key={account} value={account}>{account}</option>)}</select></td>
                     <td className="min-w-[150px] p-space-3 align-middle"><div className="flex flex-col gap-space-2"><select value={String(row.dueDay || END_OF_MONTH_DUE_DAY)} onChange={event => handleExpenseChange(item, 'dueDay', event.target.value)} aria-label={fieldLabel('วันครบกำหนด', item)} className={SELECT}><option value={END_OF_MONTH_DUE_DAY}>วันสิ้นเดือน</option>{dueDayOptions.map(day => <option key={day} value={day}>{day}</option>)}</select><div className="flex flex-wrap items-center gap-space-2"><DueBadge status={dueInfo.status}>{dueInfo.badge}</DueBadge>{dueInfo.helper && <span className="text-xs text-tertiary">{dueInfo.helper}</span>}</div></div></td>
-                    <td className="p-space-3 text-center align-middle"><button type="button" className={`mx-auto flex h-11 items-center gap-space-2 rounded-full border px-space-3 text-xs font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-2 text-secondary'}`} onClick={() => handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={paid}>{paid ? '✓ จ่ายแล้ว' : '○ ยังไม่จ่าย'}</button></td>
+                    <td className="p-space-3 text-center align-middle"><button type="button" className={`mx-auto flex h-11 items-center gap-space-2 rounded-full border px-space-3 text-xs font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/10 text-pos' : 'border-border-interactive bg-surface-2 text-secondary'}`} onClick={() => handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={paid}>{paid ? <><Icons.Check size={16} /> จ่ายแล้ว</> : <><Icons.Circle size={16} /> ยังไม่จ่าย</>}</button></td>
                   </tr>;
                 })}
                 <tr className="bg-surface-2"><td className="p-space-3 text-sm font-semibold text-primary">ยอดรวม</td><td className="p-space-3 text-right font-[family-name:var(--font-numeric)] text-lg font-semibold tabular-nums text-primary">{formatCurrency(totalActualValue)}</td><td className="p-space-3" /><td className="p-space-3 text-sm font-semibold text-secondary">รวมค้างชำระ</td><td className="p-space-3 text-center font-[family-name:var(--font-numeric)] text-sm font-semibold tabular-nums text-neg">{formatCurrency(totalUnpaidValue)}</td></tr>
@@ -1072,11 +1107,11 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
               const isLoanRow = isLoanCardType(meta?.cardType);
               if (isCreditCardRow) {
                 return <Fragment key={item}>{item === firstCreditCardKey && <p className="mt-space-2 text-xs font-medium text-tertiary">{cardGroupLabel}</p>}<div className={`min-h-14 rounded-md border border-info/30 bg-surface-2 p-space-4 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)] ${paid ? 'opacity-70' : ''}`} data-expense-key={item}>
-                  <div className="flex items-center justify-between gap-space-2"><span className="flex items-center gap-space-2 font-medium text-secondary" title={displayName}><span aria-hidden="true">🔒</span>{displayName}</span><span className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-info/35 bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">{cardRowTypeLabel(row)}</span></div>
+                  <div className="flex items-center justify-between gap-space-2"><span className="flex items-center gap-space-2 font-medium text-secondary" title={displayName}><Icons.Lock size={16} />{displayName}</span><span className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-info/35 bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">{cardRowTypeLabel(row)}</span></div>
                   {cycleCaption(row)}
-                  {meta &&<span className="mt-space-1 inline-flex w-fit items-center gap-1 text-xs text-tertiary">💳 {meta.cardName}</span>}
+                  {meta &&<span className="mt-space-1 inline-flex w-fit items-center gap-1 text-xs text-tertiary"><Icons.CreditCard size={16} /> {meta.cardName}</span>}
                   <p className="mt-space-2 font-[family-name:var(--font-numeric)] text-lg font-semibold tabular-nums text-primary">{formatCurrency(row.actual)}</p><p className="mt-space-1 text-xs text-secondary">{`ครบกำหนด ${formatRowDueText(row, selectedMonth) || 'ไม่ระบุ'} · ${selectedAccount}`}</p>
-                  <button type="button" className={`mt-space-3 flex min-h-11 w-full items-center justify-center rounded-sm border px-space-4 text-sm font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-1 text-secondary'}`} onClick={() => isLoanRow ? openLoanRowAction(item, paid) : handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={isLoanRow ? undefined : paid}>{isLoanRow ? (paid ? '✓ ชำระแล้ว — แก้ยอด' : 'บันทึกยอดชำระสินเชื่อ') : paid ? '✓ ชำระแล้ว' : 'ยังไม่ชำระ — แตะเพื่อยืนยัน'}</button>
+                  <button type="button" className={`mt-space-3 flex min-h-11 w-full items-center justify-center rounded-sm border px-space-4 text-sm font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/10 text-pos' : 'border-border-interactive bg-surface-1 text-secondary'}`} onClick={() => isLoanRow ? openLoanRowAction(item, paid) : handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={isLoanRow ? undefined : paid}>{isLoanRow ? (<>{paid && <Icons.Check size={16} />} {paid ? 'ชำระแล้ว — แก้ยอด' : 'บันทึกยอดชำระสินเชื่อ'}</>) : (<>{paid && <Icons.Check size={16} />} {paid ? 'ชำระแล้ว' : 'ยังไม่ชำระ — แตะเพื่อยืนยัน'}</>)}</button>
                   {cardDetails(item, row, meta)}
                   {meta && <Link href={`/credits?card=${meta.cardId}`} className={`mt-space-2 inline-flex min-h-11 items-center text-xs text-accent underline-offset-2 hover:underline ${FOCUS_RING}`}>จัดการที่หน้าบัตร & สินเชื่อ →</Link>}
                 </div></Fragment>;
@@ -1087,22 +1122,24 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
                   {item === firstRepaymentKey && <p className="mt-space-2 text-xs font-medium text-tertiary">คืนเงินกู้ (เงินออม) · แก้ไข/ลบไม่ได้</p>}
                   <div className="min-h-14 rounded-md border border-info/30 bg-surface-2 p-space-4 opacity-70 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)]" data-expense-key={item}>
                     <div className="flex flex-wrap items-center justify-between gap-space-2">
-                      <span className="flex min-w-0 flex-[1_1_12rem] items-center gap-space-2 font-medium text-secondary" title={displayName}><span aria-hidden="true">🔒</span><span className="min-w-0 break-words">{displayName}</span></span>
-                      <span className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-info/35 bg-info/15 px-space-2 py-[2px] text-xs font-medium text-info">คืนเงินกู้ (เงินออม)</span>
+                      <span className="flex min-w-0 flex-[1_1_12rem] items-center gap-space-2 font-medium text-secondary" title={displayName}><Icons.Lock size={16} /><span className="min-w-0 break-words">{displayName}</span></span>
+                      <span className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-info/35 bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">คืนเงินกู้ (เงินออม)</span>
                     </div>
                     <p className="mt-space-2 font-[family-name:var(--font-numeric)] text-lg font-semibold tabular-nums text-primary">{formatCurrency(row.actual)}</p>
                     <p className="mt-space-1 text-xs text-secondary">{`ครบกำหนด ${formatRowDueText(row, selectedMonth) || 'ไม่ระบุ'} · ${selectedAccount}`}</p>
-                    <span className="mt-space-3 flex min-h-11 w-full items-center justify-center text-sm font-semibold text-pos" aria-label="จ่ายแล้ว (แก้ไขไม่ได้)">✓ จ่ายแล้ว</span>
+                    <span className="mt-space-3 flex min-h-11 w-full items-center justify-center text-sm font-semibold text-pos" aria-label="จ่ายแล้ว (แก้ไขไม่ได้)"><Icons.Check size={16} /> จ่ายแล้ว</span>
                     <Link href="/workspace/savings#savings-ledger" className={`mt-space-2 inline-flex min-h-11 items-center text-xs text-accent underline-offset-2 hover:underline ${FOCUS_RING}`}>ดูรายการยืมที่หน้าเงินออม →</Link>
                   </div>
                 </Fragment>;
               }
-              return <div className={`min-h-14 rounded-md border border-border-default bg-surface-2 p-space-4 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)] ${paid ? 'opacity-70' : ''} ${arrivalFocusKey === item ? 'focus:outline-none' : ''} ${arrivalHighlightKey === item ? 'outline outline-2 outline-accent outline-offset-2' : ''}`} key={item} data-expense-key={item} tabIndex={arrivalFocusKey === item ? -1 : undefined}>
+              const isDraft = isDraftRow(item, draftSnapshotRef.current, key => key, key => expenseFieldsOf(editExpense[key] || {}));
+              return <div className={`min-h-14 rounded-md border border-border-default bg-surface-2 p-space-4 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)] ${paid ? 'opacity-70' : ''} ${arrivalFocusKey === item ? 'focus:outline-none' : ''} ${arrivalHighlightKey === item ? 'outline outline-2 outline-accent outline-offset-2' : ''}`} style={isDraft ? draftRuleStyle : undefined} key={item} data-expense-key={item} tabIndex={arrivalFocusKey === item ? -1 : undefined}>
                 <div className="flex items-center gap-space-2"><input type="text" value={String(displayName)} onChange={event => handleExpenseChange(item, 'name', event.target.value)} onBlur={event => handleExpenseBlur(item, 'name', event.target.value)} className={`${INPUT} flex-1 font-medium`} placeholder="ชื่อรายการ" /><button type="button" className={REMOVE_BTN} onClick={() => handleDeleteExpenseItem(item)} aria-label={`ลบ ${displayName}`}><Icons.X size={16} /></button></div>
                 <input type="text" inputMode="decimal" value={String(row.actual ?? '')} onChange={event => handleNumberInput(event.target.value, value => handleExpenseChange(item, 'actual', value))} onBlur={event => handleNumberBlur(event.target.value, value => handleExpenseBlur(item, 'actual', value))} onFocus={handleAmountInputFocus} aria-label={fieldLabel('จำนวนเงินรายจ่าย', item)} className={`${INPUT} mt-space-3 text-right font-[family-name:var(--font-numeric)] text-lg font-semibold tabular-nums`} placeholder="0.00" />
                 <div className="mt-space-3 flex gap-space-2"><select value={selectedAccount} onChange={event => handleExpenseChange(item, 'account', event.target.value)} aria-label={fieldLabel('บัญชีที่ใช้จ่าย', item)} className={`${SELECT} flex-1`}>{bankAccounts.map(account => <option key={account} value={account}>{account}</option>)}</select><select value={String(row.dueDay || END_OF_MONTH_DUE_DAY)} onChange={event => handleExpenseChange(item, 'dueDay', event.target.value)} aria-label={fieldLabel('วันครบกำหนด', item)} className={`${SELECT} flex-1`}><option value={END_OF_MONTH_DUE_DAY}>สิ้นเดือน</option>{dueDayOptions.map(day => <option key={day} value={day}>วันที่ {day}</option>)}</select></div>
                 {dueInfo.helper && <p className="mt-space-2 text-xs text-tertiary">{dueInfo.helper}</p>}
-                <button type="button" className={`mt-space-3 flex min-h-11 w-full items-center justify-center rounded-sm border px-space-4 text-sm font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/15 text-pos' : 'border-border-interactive bg-surface-1 text-secondary'}`} onClick={() => handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={paid}>{paid ? '✓ ชำระแล้ว' : 'ยังไม่ชำระ — แตะเพื่อยืนยัน'}</button>
+                <button type="button" className={`mt-space-3 flex min-h-11 w-full items-center justify-center rounded-sm border px-space-4 text-sm font-semibold ${FOCUS_RING} ${paid ? 'border-pos/40 bg-pos/10 text-pos' : 'border-border-interactive bg-surface-1 text-secondary'}`} onClick={() => handleTogglePaid(item)} disabled={pendingPaidKeys.includes(item)} aria-busy={pendingPaidKeys.includes(item)} aria-pressed={paid}>{paid ? <><Icons.Check size={16} /> ชำระแล้ว</> : 'ยังไม่ชำระ — แตะเพื่อยืนยัน'}</button>
+                {isDraft && <DraftChip />}
               </div>;
             })}
             <div className={`${CARD} border-accent/40 bg-accent-muted`}><div className="flex items-center justify-between text-sm"><span className="text-secondary">ยอดค่าใช้จ่าย</span><span className="font-[family-name:var(--font-numeric)] font-semibold tabular-nums text-primary">{formatCurrency(totalActualValue)}</span></div><div className="mt-space-2 flex items-center justify-between text-sm"><span className="text-secondary">ยอดค้างชำระ</span><span className="font-[family-name:var(--font-numeric)] font-semibold tabular-nums text-neg">{formatCurrency(totalUnpaidValue)}</span></div></div>

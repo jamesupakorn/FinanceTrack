@@ -80,13 +80,19 @@ const SUB_NAV = [
   { id: 'investment', label: 'ลงทุน' }
 ];
 
+// D6 (AC-WR-29): this heading icon colour is pure section identification, not an action, so the
+// map below must not reference the accent token (accent rule 1 — actionable elements only,
+// UX_SPEC §3). Mapped to the nearest semantic token instead: income -> pos (money in), daily ->
+// neg (daily spending, like expense), savings/goals/investment -> info, tax -> warn. The
+// active-tab underline above (which legitimately uses the accent border, since it IS
+// navigational/actionable) is untouched.
 const SECTION_HEADING_META: Record<string, SectionHeadingMeta> = {
-  income: { Icon: Icons.TrendingUp, color: 'var(--accent)' },
+  income: { Icon: Icons.TrendingUp, color: 'var(--pos)' },
   expense: { Icon: Icons.CreditCard, color: 'var(--neg)' },
   savings: { Icon: Icons.PiggyBank, color: 'var(--info)' },
   goals: { Icon: Icons.Target, color: 'var(--info)' },
   investment: { Icon: Icons.TrendingUp, color: 'var(--info)' },
-  daily: { Icon: Icons.CreditCard, color: 'var(--accent)' },
+  daily: { Icon: Icons.CreditCard, color: 'var(--neg)' },
   tax: { Icon: Icons.BarChart, color: 'var(--warn)' }
 };
 
@@ -378,7 +384,7 @@ export default function WorkspaceShell({ section, overlay, children }: Workspace
   return (
     <Layout activeNav="workspace" title="แผนการเงินรายเดือน" headerActions={headerActions} onCalendarClose={({ changed }) => { if (changed) handleDataRefresh(); }} onBeforeNavigate={handleBeforeNavigate}>
       <div className="mx-auto max-w-[1200px]">
-        <p role="status" aria-live="polite" className="mb-space-3 min-h-[1em] text-xs font-medium text-warn">{isDirty ? '● ยังไม่ได้บันทึก' : ''}</p>
+        <p role="status" aria-live="polite" className="mb-space-3 flex min-h-[1em] items-center gap-space-1 text-xs font-medium text-warn">{isDirty ? <><Icons.Circle size={8} weight="fill" /> ยังไม่ได้บันทึก</> : ''}</p>
 
         <nav className="mb-space-4 flex flex-wrap gap-x-space-1 gap-y-space-2 pb-space-1 lg:flex-nowrap lg:gap-x-space-2 lg:gap-y-space-2" aria-label="ส่วนของบันทึกรายเดือน">
           {PRIMARY_NAV.map(item => {

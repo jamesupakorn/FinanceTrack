@@ -8,6 +8,7 @@ import { useRouter } from 'next/router';
 import { useSession } from '../src/frontend/contexts/SessionContext';
 import { loadUsers } from '../lib/userStore';
 import LoadingSkeleton, { SkeletonBlock } from '../src/frontend/components/LoadingSkeleton';
+import { Icons } from '../src/frontend/components/Icons';
 
 interface Profile {
   id: string;
@@ -52,20 +53,6 @@ function Avatar({ profile }: { profile: Profile }) {
     <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface-2 text-xl font-semibold text-primary">
       {profile.avatar ? <img src={profile.avatar} alt={profile.displayName} className="h-full w-full object-cover" /> : initials}
     </div>
-  );
-}
-
-function EyeIcon({ open }: { open: boolean }) {
-  return open ? (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M17.94 17.94A10.06 10.06 0 0 1 12 20c-5.05 0-9.29-3.14-11-8 1.06-2.81 2.99-5.12 5.47-6.53M9.53 3.47A9.94 9.94 0 0 1 12 4c5.05 0 9.29 3.14 11 8a10.05 10.05 0 0 1-4.17 5.19M1 1l22 22" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  ) : (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M1 12C2.71 7.14 6.95 4 12 4s9.29 3.14 11 8c-1.71 4.86-5.95 8-11 8S2.71 16.86 1 12z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
   );
 }
 
@@ -242,7 +229,7 @@ export default function ProfileGalleryPage({ initialProfiles = [] }: ProfileGall
         {!loading && error && <div role="alert" className="flex flex-col items-center gap-space-3 rounded-md border border-neg/40 bg-surface-1 py-space-6 text-center shadow-elev-1"><p className="text-sm text-neg">{error}</p><button type="button" onClick={() => void fetchUsers()} className={SECONDARY_BUTTON}>ลองใหม่</button></div>}
 
         {showProfileGrid && (
-          <div className="grid grid-cols-1 gap-space-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-space-6 sm:grid-cols-2">
             {profiles.map(profile => {
               const isRevealed = revealedProfileId === profile.id;
               const isCurrent = currentUserId === profile.id;
@@ -253,8 +240,9 @@ export default function ProfileGalleryPage({ initialProfiles = [] }: ProfileGall
                     <div className="flex items-center gap-space-3"><Avatar profile={profile} /><p className="text-base font-semibold text-primary">{profile.displayName}</p></div>
                     <form onSubmit={event => handleLogin(event, profile)} className="flex flex-col gap-space-3">
                       <div className="flex flex-col gap-space-1"><label htmlFor={`profile-password-${profile.id}`} className="text-sm text-secondary">รหัสผ่าน</label><div className="relative">
-                        <input id={`profile-password-${profile.id}`} ref={inputRef} type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} placeholder="รหัสผ่าน" className={`h-11 w-full rounded-sm border border-border-interactive bg-surface-2 px-space-3 pr-12 text-base text-primary outline-none ${FOCUS_RING}`} aria-invalid={formError ? 'true' : undefined} aria-describedby={formError ? `profile-password-error-${profile.id}` : undefined} />
-                        <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'} className={`absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-sm text-secondary hover:bg-surface-3 ${FOCUS_RING}`}><EyeIcon open={showPassword} /></button>
+                        <span aria-hidden="true" className="pointer-events-none absolute left-space-3 top-1/2 flex -translate-y-1/2 items-center text-secondary"><Icons.Lock size={18} /></span>
+                        <input id={`profile-password-${profile.id}`} ref={inputRef} type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} placeholder="รหัสผ่าน" className={`h-11 w-full rounded-sm border border-border-interactive bg-surface-2 pl-11 pr-12 text-base text-primary outline-none ${FOCUS_RING}`} aria-invalid={formError ? 'true' : undefined} aria-describedby={formError ? `profile-password-error-${profile.id}` : undefined} />
+                        <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'} className={`absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-sm text-secondary hover:bg-surface-3 ${FOCUS_RING}`}>{showPassword ? <Icons.EyeSlash size={20} /> : <Icons.Eye size={20} />}</button>
                       </div></div>
                       {formError && <div id={`profile-password-error-${profile.id}`} role="alert" className="text-sm text-neg">{formError}</div>}
                       <div className="flex gap-space-3"><button type="button" onClick={() => closeReveal(profile.id)} disabled={isSubmitting} className={`${SECONDARY_BUTTON} flex-1`}>ยกเลิก</button><button type="submit" disabled={isSubmitting} className={`${PRIMARY_BUTTON} flex-1`}>{isSubmitting ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบ'}</button></div>
@@ -269,7 +257,7 @@ export default function ProfileGalleryPage({ initialProfiles = [] }: ProfileGall
                     <p className="text-base font-semibold text-primary">{profile.displayName}</p>
                     {profile.tagline && <span className={`${CHIP_BASE} bg-accent-muted text-accent`}>{profile.tagline}</span>}
                     {profile.description && <p className="text-sm text-secondary">{profile.description}</p>}
-                    {isCurrent && <span className={`${CHIP_BASE} bg-pos/15 text-pos`}>กำลังใช้งานอยู่</span>}
+                    {isCurrent && <span className={`${CHIP_BASE} bg-pos/10 text-pos`}>กำลังใช้งานอยู่</span>}
                   </div>
                 </button>
               );

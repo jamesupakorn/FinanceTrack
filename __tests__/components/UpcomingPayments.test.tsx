@@ -57,7 +57,7 @@ describe('UpcomingPayments paid group', () => {
     const onToggleInstallment = jest.fn();
     renderPayments({ onToggleInstallment });
     fireEvent.click(screen.getByRole('button', { name: TITLE }));
-    fireEvent.click(screen.getByRole('button', { name: '✓ ชำระแล้ว — แตะเพื่อยกเลิก' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ชำระแล้ว — แตะเพื่อยกเลิก' }));
     expect(onToggleInstallment).toHaveBeenCalledWith(expect.objectContaining({ key: 'inst1' }));
   });
 
@@ -69,14 +69,14 @@ describe('UpcomingPayments paid group', () => {
     expect(busy).toBeDisabled();
     fireEvent.click(busy);
     expect(onRevolvingCancel).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '✓ ชำระแล้ว — แตะเพื่อยกเลิก' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'ชำระแล้ว — แตะเพื่อยกเลิก' })).toBeEnabled();
   });
 
   it('disables the action buttons when their handlers are not provided', () => {
     renderPayments();
     fireEvent.click(screen.getByRole('button', { name: TITLE }));
     expect(screen.getByRole('button', { name: 'ยกเลิกการชำระ' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '✓ ชำระแล้ว — แตะเพื่อยกเลิก' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'ชำระแล้ว — แตะเพื่อยกเลิก' })).toBeDisabled();
   });
 
   it('keeps paid rows out of the list toolbar counts', () => {
@@ -211,6 +211,44 @@ describe('UpcomingPayments per-card totals', () => {
     render(<UpcomingPayments upcoming={upcomingOf(inst1)} paidEvents={paid()} />);
     expect(screen.getByRole('button', { name: TITLE })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /กางดูรายการ/ })).toBeInTheDocument();
+  });
+});
+
+describe('UpcomingPayments mobile toolbar disclosure (AC-FOLD-4/5/6/7)', () => {
+  const mkPlain = (over: Record<string, unknown> = {}) => ({
+    id: 'rent', type: 'expense', paid: false, source: 'plain', key: 'rent', name: 'ค่าเช่า',
+    amount: 5000, isoDate: '2026-11-10', daysDiff: 3, account: 'SCB', ...over
+  });
+  const upcomingOf = (...soon: unknown[]) => ({ overdue: [], dueToday: [], dueSoon: soon, total: soon.length }) as unknown as Props['upcoming'];
+
+  it('starts closed with aria-expanded false and aria-controls wired, and the subtitle is CSS-hidden below md (AC-FOLD-4/5)', () => {
+    render(<UpcomingPayments upcoming={upcomingOf(mkPlain())} />);
+    const toggle = screen.getByRole('button', { name: 'ค้นหา/กรอง/เรียงลำดับ' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls');
+    const subtitle = screen.getByText('แสดงเฉพาะรายการที่ยังไม่ชำระภายใน 7 วันนับจากวันนี้');
+    expect(subtitle.className).toContain('hidden');
+    expect(subtitle.className).toContain('md:block');
+  });
+
+  it('opens the toolbar on toggle click and flips aria-expanded (AC-FOLD-4)', () => {
+    render(<UpcomingPayments upcoming={upcomingOf(mkPlain())} />);
+    const toggle = screen.getByRole('button', { name: 'ค้นหา/กรอง/เรียงลำดับ' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('does not render the toggle, and keeps ListToolbar/subtitle as today, when the 7-day list is bareEmpty (compact)', () => {
+    render(<UpcomingPayments upcoming={{ overdue: [], dueToday: [], dueSoon: [], total: 0 }} />);
+    expect(screen.queryByRole('button', { name: 'ค้นหา/กรอง/เรียงลำดับ' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the toggle label distinct from ListToolbar\'s own "ตัวกรอง" button (AC-FOLD-7)', () => {
+    render(<UpcomingPayments upcoming={upcomingOf(mkPlain())} />);
+    expect(screen.getByRole('button', { name: 'ค้นหา/กรอง/เรียงลำดับ' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^ตัวกรอง/ })).toBeInTheDocument();
   });
 });
 

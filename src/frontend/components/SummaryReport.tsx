@@ -252,7 +252,7 @@ const SummaryReport = ({ selectedMonth }: SummaryReportProps) => {
                   {row.label}
                   {row.qualifier && <small className="mt-1 block text-xs text-tertiary">{row.qualifier}</small>}
                 </span>
-                <span className="whitespace-nowrap text-lg font-semibold text-primary tabular-nums">{row.value}</span>
+                <span className="whitespace-nowrap font-numeric text-lg font-semibold tabular-nums text-primary">{row.value}</span>
               </div>
             ))}
           </div>

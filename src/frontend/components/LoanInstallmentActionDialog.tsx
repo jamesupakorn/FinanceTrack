@@ -126,7 +126,7 @@ export default function LoanInstallmentActionDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-end justify-center overflow-y-auto bg-[rgba(10,10,11,0.72)] p-0 backdrop-blur-sm md:items-center md:p-space-5"
+      className="fixed inset-0 z-[120] flex items-end justify-center overflow-y-auto bg-scrim p-0 md:items-center md:p-space-5"
       role="presentation"
       onMouseDown={event => {
         if (event.target === event.currentTarget && !busy) onClose();
@@ -150,7 +150,7 @@ export default function LoanInstallmentActionDialog({
           <div className="flex flex-col gap-space-1 text-sm">
             <span className="font-semibold text-primary">{plan.itemName}</span>
             <span className="text-secondary">{`งวด ${installment.no} · ${formatMonthKeyTH(installment.dueMonth)}`}</span>
-            <span className="text-secondary">{`ค่างวดตามตาราง ${formatCurrency(installment.payment)} บาท`}</span>
+            <span className="font-[family-name:var(--font-numeric)] tabular-nums text-secondary">{`ค่างวดตามตาราง ${formatCurrency(installment.payment)} บาท`}</span>
           </div>
 
           <div className="flex flex-col gap-space-1">

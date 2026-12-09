@@ -9,6 +9,7 @@ import Layout from '../src/frontend/components/Layout';
 import { Icons } from '../src/frontend/components/Icons';
 import CashFlowRing from '../src/frontend/components/CashFlowRing';
 import BudgetHealthPanel from '../src/frontend/components/BudgetHealthPanel';
+import DashboardSummaryStrip from '../src/frontend/components/DashboardSummaryStrip';
 import DashboardCalendarSection from '../src/frontend/components/DashboardCalendarSection';
 import UpcomingPayments from '../src/frontend/components/UpcomingPayments';
 import NotificationBell from '../src/frontend/components/NotificationBell';
@@ -24,7 +25,6 @@ import { getMonthlySummaryModel, DEFAULT_BUDGET_THRESHOLDS } from '../src/shared
 import { buildMonthEvents, collectPaidCardPayments, collectUpcomingPayments } from '../src/shared/utils/frontend/expenseEvents';
 import { formatMonthLabelTH } from '../src/shared/utils/frontend/monthUtils';
 import { getCurrentMonthKey, addMonths, PLAN_STATUS } from '../src/shared/utils/creditCardUtils';
-import calStyles from '../src/frontend/styles/ExpenseCalendar.module.css';
 
 type MonthlyModel = ReturnType<typeof getMonthlySummaryModel>;
 type MonthlySummaryInput = NonNullable<Parameters<typeof getMonthlySummaryModel>[0]>;
@@ -468,7 +468,7 @@ export default function DashboardPage() {
             <div className={CARD}><div className="mb-space-4 h-[31px] w-2/3 animate-pulse rounded-sm bg-surface-2" /><div className="mx-auto mb-space-4 h-[220px] w-[220px] animate-pulse rounded-full bg-surface-2" /><div className="flex flex-col gap-space-1">{Array.from({ length: 5 }).map((_, index) => <div key={index} className="h-[79px] animate-pulse rounded-sm bg-surface-2 md:h-11" />)}</div></div>
           </div>
           <div className={`${GRID_ITEM} flex flex-col gap-space-4 lg:col-span-7 lg:gap-space-5`}>
-            <div className={CARD}><div className="h-11 animate-pulse rounded-sm bg-surface-2 lg:hidden" /><div className="hidden lg:block"><div className="mb-space-4 h-[31px] w-1/3 animate-pulse rounded-sm bg-surface-2" /><div className={calStyles.calendarWrap}><div className={calStyles.calendarNav}><div className="h-11 w-11 animate-pulse rounded-md bg-surface-2" /><div className="h-6 w-[140px] animate-pulse rounded-sm bg-surface-2" /><div className="h-11 w-11 animate-pulse rounded-md bg-surface-2" /></div><div className={calStyles.calendarLayout}><div><div className="grid grid-cols-7 gap-[2px]">{Array.from({ length: 42 }).map((_, index) => <div key={index} className="h-[48px] animate-pulse rounded-sm bg-surface-2" />)}</div><div className={calStyles.calendarLegend}><div className="h-[22px] w-full animate-pulse rounded-sm bg-surface-2" /><div className="h-[22px] w-2/3 animate-pulse rounded-sm bg-surface-2" /></div><div className={calStyles.calendarFooter}><div className="h-6 w-[160px] animate-pulse rounded-sm bg-surface-2" /><div className="mt-1 h-5 w-[200px] animate-pulse rounded-sm bg-surface-2" /></div></div></div></div></div></div>
+            <div className={CARD}><div className="h-11 animate-pulse rounded-sm bg-surface-2 lg:hidden" /><div className="hidden lg:block"><div className="mb-space-4 h-[31px] w-1/3 animate-pulse rounded-sm bg-surface-2" /><div className="p-0"><div className="mb-space-4 flex items-center justify-between gap-space-3"><div className="h-11 w-11 animate-pulse rounded-md bg-surface-2" /><div className="h-6 w-[140px] animate-pulse rounded-sm bg-surface-2" /><div className="h-11 w-11 animate-pulse rounded-md bg-surface-2" /></div><div className="grid grid-cols-1 items-start gap-space-5 md:grid-cols-[minmax(240px,1fr)_minmax(0,320px)]"><div><div className="grid grid-cols-7 gap-[2px]">{Array.from({ length: 42 }).map((_, index) => <div key={index} className="h-[48px] animate-pulse rounded-sm bg-surface-2" />)}</div><div className="mt-[14px] flex flex-wrap gap-space-3"><div className="h-[22px] w-full animate-pulse rounded-sm bg-surface-2" /><div className="h-[22px] w-2/3 animate-pulse rounded-sm bg-surface-2" /></div><div className="mt-[14px] border-t border-border-default pt-space-3"><div className="h-6 w-[160px] animate-pulse rounded-sm bg-surface-2" /><div className="mt-1 h-5 w-[200px] animate-pulse rounded-sm bg-surface-2" /></div></div></div></div></div></div>
             <div className={CARD}><div className="h-11 animate-pulse rounded-sm bg-surface-2" /><div className="h-[121px] animate-pulse rounded-md bg-surface-2 md:h-[66px]" /></div>
           </div>
           <div className={`${GRID_ITEM} lg:col-span-12`}><div className={CARD}><div className="mb-space-4 h-[31px] w-1/3 animate-pulse rounded-sm bg-surface-2" /><div className="grid grid-cols-2 gap-space-3 md:grid-cols-3 lg:grid-cols-6">{QUICK_ACTIONS.map(item => <div key={item.id} className={`animate-pulse rounded-md bg-surface-2 lg:h-[115px] ${item.id === 'open-workspace' ? 'h-[115px] md:h-[90px]' : 'h-[90px]'}`} />)}</div></div></div>
@@ -483,16 +483,38 @@ export default function DashboardPage() {
     body = <>
       {partialErrorFields.length > 0 && !noticeDismissed && <div role="alert" className="mb-space-4 flex flex-wrap items-center justify-between gap-space-3 rounded-md border border-neg bg-neg/10 p-space-4 text-primary"><span>{`โหลดข้อมูลบางส่วนไม่สำเร็จ: ${partialErrorFields.join(', ')}`}</span><div className="flex items-center gap-space-2"><button type="button" className={`min-h-11 rounded-full border border-neg bg-transparent px-space-4 font-semibold text-primary ${FOCUS_RING}`} onClick={() => void refreshData()}>ลองอีกครั้ง</button><button type="button" className={`min-h-11 min-w-11 rounded-full border-none bg-transparent text-secondary ${FOCUS_RING}`} onClick={() => setNoticeDismissed(true)} aria-label="ปิดข้อความแจ้งเตือน"><Icons.X size={16} /></button></div></div>}
       <SavingsLoanBadge totalOutstanding={loansSummary.totalOutstanding} openLoanCount={loansSummary.openLoanCount} />
+      {/*
+        AC-WR-22 (base/mobile DOM order inside <main>, revised 2026-12-09, ac-wr-24-dashboard-fold-fix,
+        third round, user-confirmed): due list → summary strip → budget card → CashFlowRing →
+        calendar → quick actions. Live device measurement showed summary strip + budget card sitting
+        above the due list (even after trimming their own internal chrome) still pushed the due
+        list's first row 191–252px below the fold, so the due list now leads the base-tier order
+        instead. `order`/`lg:order` (not nested column wrapper divs) drive both the base stacking
+        order and the lg two-column arrangement, so the same grid item set can read in a different
+        order per tier without a second DOM copy (N7: layout only, no token change). The lg tier is
+        unchanged: summary strip stays lg:order-1, due list stays lg:order-2, budget card stays
+        lg:order-5 — each row's spans still sum to 12 (due-list 5 + calendar 7, ring 5 + budget 7),
+        so order-based auto-placement reproduces the original two-column layout exactly.
+      */}
       <div className="flex flex-col gap-space-4 lg:grid lg:grid-cols-12 lg:items-start lg:gap-space-5">
-        <div className={`${GRID_ITEM} flex flex-col gap-space-4 lg:col-span-5 lg:gap-space-5`}>
+        <div className={`${GRID_ITEM} order-2 lg:order-1 lg:col-span-12`}>
+          <DashboardSummaryStrip model={model} />
+        </div>
+        {!isCarryoverOnly && (
+          <div className={`${GRID_ITEM} order-3 lg:order-5 lg:col-span-7`}>
+            <BudgetHealthPanel model={model} thresholds={budgetThresholds} onConfirmTransfer={handleConfirmTransfer} isConfirmingTransfer={isConfirmingTransfer} />
+          </div>
+        )}
+        <div className={`${GRID_ITEM} order-1 lg:order-2 lg:col-span-5`}>
           <UpcomingPayments upcoming={upcoming} filter={ringFilter} onClearFilter={() => setRingFilter(null)} onViewCalendar={scrollToCalendar} pendingKeys={pendingKeys} onToggleInstallment={handleToggleInstallment} onRevolvingFull={handleRevolvingFull} onRevolvingMinimum={handleRevolvingMinimumClick} highlightedKey={highlightedKey} paidEvents={paidCardEvents} onRevolvingCancel={handleRevolvingCancel} incomplete={partialErrorFields.length > 0} onRetry={() => void refreshData()} />
+        </div>
+        <div className={`${GRID_ITEM} order-4 lg:order-4 lg:col-span-5`}>
           {isCarryoverOnly ? <div className="rounded-md border border-dashed border-border-default bg-surface-1 p-space-4 text-center text-secondary">ยังไม่มีข้อมูลรายรับ/รายจ่ายอื่นสำหรับเดือนนี้</div> : <CashFlowRing model={model} selected={ringFilter} onSelect={setRingFilter} monthLabel={monthLabel} />}
         </div>
-        <div className={`${GRID_ITEM} flex flex-col gap-space-4 lg:col-span-7 lg:gap-space-5`}>
+        <div className={`${GRID_ITEM} order-5 lg:order-3 lg:col-span-7`}>
           <DashboardCalendarSection headingRef={calendarHeadingRef} monthKey={selectedMonth as string} onNavigateMonth={handleNavigateMonth} calendarData={calendarData} cards={cards} loading={false} error={null} onRetry={refreshData} pendingKeys={pendingKeys} onToggleInstallment={handleToggleInstallment} onRevolvingFull={handleRevolvingFull} onRevolvingMinimum={handleRevolvingMinimumClick} onRevolvingCancel={handleRevolvingCancel} />
-          {!isCarryoverOnly && <BudgetHealthPanel model={model} thresholds={budgetThresholds} onConfirmTransfer={handleConfirmTransfer} isConfirmingTransfer={isConfirmingTransfer} />}
         </div>
-        <div className={`${GRID_ITEM} lg:col-span-12`}>{renderQuickActions()}</div>
+        <div className={`${GRID_ITEM} order-6 lg:order-6 lg:col-span-12`}>{renderQuickActions()}</div>
       </div>
     </>;
   }

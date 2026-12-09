@@ -107,7 +107,7 @@ describe('S3-C-1: goal-delete and adjustment-delete confirms share one slot', ()
     expect(screen.getByText('ลบ “a-name” ใช่หรือไม่?')).toBeInTheDocument();
 
     // Expand the history and request deleting the adjustment on goal "b" — must close the goal strip.
-    fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
     fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ต'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
 
@@ -137,7 +137,7 @@ describe('adjustment footer/history wiring (AC-SGA-18, 23, 25)', () => {
 
     // Goal "b" has one adjustment: footer total + history disclosure appear.
     expect(screen.getByLabelText('ปรับยอด b-name')).toBeInTheDocument();
-    expect(screen.getByText('▶ ประวัติการปรับยอด (1)')).toBeInTheDocument();
+    expect(screen.getByText('ประวัติการปรับยอด (1)')).toBeInTheDocument();
     expect(screen.getAllByText('−500.00 ฿', { exact: false }).length).toBeGreaterThan(0);
   });
 
@@ -148,9 +148,9 @@ describe('adjustment footer/history wiring (AC-SGA-18, 23, 25)', () => {
       .mockResolvedValueOnce({ goals: [goalWithAdjustments('b', 'b-name', [])] } as never);
 
     render(<SavingsGoalTracker />);
-    await waitFor(() => expect(screen.getByText('▶ ประวัติการปรับยอด (1)')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('ประวัติการปรับยอด (1)')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
     fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ต'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
     fireEvent.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -169,9 +169,9 @@ describe('adjustment footer/history wiring (AC-SGA-18, 23, 25)', () => {
       .mockResolvedValueOnce({ goals: [goalWithAdjustments('b', 'b-name', [])] } as never);
 
     render(<SavingsGoalTracker />);
-    await waitFor(() => expect(screen.getByText('▶ ประวัติการปรับยอด (1)')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('ประวัติการปรับยอด (1)')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
     fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ต'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
     fireEvent.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -189,9 +189,9 @@ describe('adjustment footer/history wiring (AC-SGA-18, 23, 25)', () => {
       .mockResolvedValueOnce({ goals: [goalWithAdjustments('b', 'b-name', [])] } as never);
 
     render(<SavingsGoalTracker />);
-    await waitFor(() => screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    await waitFor(() => screen.getByText('ประวัติการปรับยอด (1)'));
 
-    fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
     fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ต'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
     fireEvent.click(screen.getByRole('button', { name: 'ยืนยัน' }));
@@ -232,9 +232,9 @@ describe('F-S3-2: adjustment delete-failure path (UX_SPEC §5.4 "On failure", AC
     api.deleteAdjustment.mockRejectedValueOnce(new Error('something unexpected'));
 
     render(<SavingsGoalTracker />);
-    await waitFor(() => screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    await waitFor(() => screen.getByText('ประวัติการปรับยอด (1)'));
 
-    fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
     fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ต'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
     const confirmButton = screen.getByRole('button', { name: 'ยืนยัน' });
@@ -276,9 +276,9 @@ describe('F-S3-2: adjustment delete-failure path (UX_SPEC §5.4 "On failure", AC
     api.deleteAdjustment.mockRejectedValueOnce(new Error('Adjustment not found'));
 
     render(<SavingsGoalTracker />);
-    await waitFor(() => screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    await waitFor(() => screen.getByText('ประวัติการปรับยอด (1)'));
 
-    fireEvent.click(screen.getByText('▶ ประวัติการปรับยอด (1)'));
+    fireEvent.click(screen.getByText('ประวัติการปรับยอด (1)'));
     fireEvent.click(screen.getByLabelText('ตัวเลือกของการปรับยอด โน้ต'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'ลบ' }));
     fireEvent.click(screen.getByRole('button', { name: 'ยืนยัน' }));

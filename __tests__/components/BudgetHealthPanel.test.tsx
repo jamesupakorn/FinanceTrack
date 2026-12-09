@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import BudgetHealthPanel from '../../src/frontend/components/BudgetHealthPanel';
@@ -81,7 +81,31 @@ function buildUnavailableModel(): MonthlySummaryModel {
   return buildModel({ hasIncome: false, ratios: null });
 }
 
+// Precedent: __tests__/components/CreditCardDetailLayout.test.tsx's setViewport() — matches the
+// isMobileView idiom's own window.innerWidth + window.matchMedia(addEventListener) read pattern.
+function setViewport(mobile: boolean) {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: mobile ? 390 : 1280 });
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: mobile, media: query, onchange: null,
+      addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false
+    })
+  });
+}
+
 describe('BudgetHealthPanel', () => {
+  // jsdom in this project does not implement window.matchMedia at all (confirmed: jest.setup.ts has
+  // no polyfill), unlike the architecture review's assumption. BudgetHealthPanel's new isMobileView
+  // effect (AC-FOLD-1/2/3) calls window.matchMedia on every mount, so every test in this file —
+  // including the pre-existing ones — needs a working stub or they'd throw "not a function". Default
+  // to desktop (`matches: false`) so every pre-existing case keeps exercising the unchanged md/lg
+  // path exactly as before; only the new mobile-tier describe block below overrides this to mobile.
+  beforeEach(() => {
+    setViewport(false);
+  });
+
   describe('unavailable state', () => {
     it('renders the rollup message as trailing text and inside the content, with no BudgetRows and no transfer action', () => {
       render(
@@ -286,6 +310,84 @@ describe('BudgetHealthPanel', () => {
 
       expect(screen.getByText('เดือนนี้ยังไม่มีเงินเหลือพร้อมออม')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /เพิ่มเข้าเงินออม/ })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('mobile tier forced-collapsed (AC-FOLD-1/2/3)', () => {
+    afterEach(() => {
+      setViewport(false); // restore jsdom's default-ish desktop width so later describe blocks are unaffected
+    });
+
+    it('stays collapsed on mobile despite attentionCount > 0, and TransferableSavingsAction is CSS-hidden', () => {
+      setViewport(true);
+      const { container } = render(
+        <BudgetHealthPanel
+          model={buildAttentionModel()} // attentionCount > 0 would normally auto-expand per AC-DB-29
+          thresholds={DEFAULT_BUDGET_THRESHOLDS}
+          onConfirmTransfer={mockConfirmTransfer()}
+          isConfirmingTransfer={false}
+        />
+      );
+
+      const toggle = screen.getByRole('button', { name: /สุขภาพงบประมาณ/ });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false'); // AC-FOLD-1: auto-expand suppressed on mobile
+
+      const contentDiv = container.querySelector('div[style*="grid-template-rows"]');
+      expect(contentDiv).toHaveAttribute('aria-hidden', 'true');
+
+      // AC-FOLD-2: TransferableSavingsAction not rendered visibly while collapsed on mobile
+      // (buildAttentionModel's transferableSavings is 0, so the no-savings copy renders instead of
+      // the button — this repo's Jest config loads no CSS, so the 'hidden' class itself is what we
+      // assert, not actual layout; see architecture-review-ac-wr-24-dashboard-fold-fix.md)
+      const noSavingsCopy = screen.getByText('เดือนนี้ยังไม่มีเงินเหลือพร้อมออม');
+      expect(noSavingsCopy.closest('div')?.parentElement).toHaveClass('hidden');
+    });
+
+    it('still lets the user manually expand on mobile, and TransferableSavingsAction reappears', async () => {
+      setViewport(true);
+      const user = userEvent.setup();
+      render(
+        <BudgetHealthPanel
+          model={buildAttentionModel()}
+          thresholds={DEFAULT_BUDGET_THRESHOLDS}
+          onConfirmTransfer={mockConfirmTransfer()}
+          isConfirmingTransfer={false}
+        />
+      );
+
+      const toggle = screen.getByRole('button', { name: /สุขภาพงบประมาณ/ });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      await user.click(toggle); // manual toggle must still work on mobile
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+      // transferableSavings: 0 for buildAttentionModel -> no-savings-available copy, not the button,
+      // but it must now be in the unconditionally-visible ('block') wrapper, not 'hidden md:block'
+      const noSavingsCopy = screen.getByText('เดือนนี้ยังไม่มีเงินเหลือพร้อมออม');
+      expect(noSavingsCopy.closest('div')?.parentElement).toHaveClass('block');
+      expect(noSavingsCopy.closest('div')?.parentElement).not.toHaveClass('hidden');
+    });
+
+    it('keeps AC-DB-29 auto-expand and always-visible TransferableSavingsAction unchanged on md/lg (AC-FOLD-3)', () => {
+      setViewport(false); // >= BP.md
+      const { container } = render(
+        <BudgetHealthPanel
+          model={buildAttentionModel()}
+          thresholds={DEFAULT_BUDGET_THRESHOLDS}
+          onConfirmTransfer={mockConfirmTransfer()}
+          isConfirmingTransfer={false}
+        />
+      );
+
+      const toggle = screen.getByRole('button', { name: /สุขภาพงบประมาณ/ });
+      expect(toggle).toHaveAttribute('aria-expanded', 'true'); // auto-expand still fires at md/lg
+
+      const contentDiv = container.querySelector('div[style*="grid-template-rows"]');
+      expect(contentDiv).toHaveAttribute('aria-hidden', 'false');
+
+      const noSavingsCopy = screen.getByText('เดือนนี้ยังไม่มีเงินเหลือพร้อมออม');
+      expect(noSavingsCopy.closest('div')?.parentElement).toHaveClass('block');
+      expect(noSavingsCopy.closest('div')?.parentElement).not.toHaveClass('hidden');
     });
   });
 });

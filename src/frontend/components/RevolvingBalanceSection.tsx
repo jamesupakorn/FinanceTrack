@@ -69,7 +69,7 @@ export default function RevolvingBalanceSection({ month, isMobileView = false, r
           >
             <span>{`แคชแบค · ${formatMonthKeyTH(month)}`}</span>
             <span className="flex items-center gap-space-2">
-              {cashbackSummary && <span className="font-semibold text-primary">{cashbackSummary}</span>}
+              {cashbackSummary && <span className="font-[family-name:var(--font-numeric)] font-semibold tabular-nums text-primary">{cashbackSummary}</span>}
               <span className={`transition-transform motion-reduce:transition-none ${cashbackOpen ? 'rotate-180' : ''}`}><Icons.ChevronDown size={16} /></span>
             </span>
           </button>
@@ -139,7 +139,7 @@ export default function RevolvingBalanceSection({ month, isMobileView = false, r
                         <td className="whitespace-nowrap border-b border-border-subtle px-space-2 py-space-2 text-right font-[family-name:var(--font-numeric)] tabular-nums text-primary">{formatBalance(cycle.carriedBalance)}</td>
                         <td className="whitespace-nowrap border-b border-border-subtle px-space-2 py-space-2 text-right font-[family-name:var(--font-numeric)] tabular-nums text-primary">{cycle.isImplicit ? '—' : formatCurrency(cycle.newSpend)}</td>
                         <td className="whitespace-nowrap border-b border-border-subtle px-space-2 py-space-2 text-right font-[family-name:var(--font-numeric)] tabular-nums text-primary">{cycle.isImplicit || !(Number(cycle.cashbackAmount) > 0) ? '—' : formatCurrency(cycle.cashbackAmount)}</td>
-                        <td className="whitespace-nowrap border-b border-border-subtle px-space-2 py-space-2 text-primary">
+                        <td className="whitespace-nowrap border-b border-border-subtle px-space-2 py-space-2 font-[family-name:var(--font-numeric)] tabular-nums text-primary">
                           {cycle.totalDue < 0
                             ? 'มีเครดิต'
                             : cycle.paymentAction === null
@@ -175,10 +175,10 @@ export default function RevolvingBalanceSection({ month, isMobileView = false, r
                       </span>
                     </div>
                     <span className="font-[family-name:var(--font-numeric)] text-base font-semibold tabular-nums text-primary">{formatBalance(cycle.totalDue)}</span>
-                    <span className="text-xs text-tertiary">
+                    <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">
                       {`ยกมา ${formatBalance(cycle.carriedBalance)} · ใช้จ่าย ${cycle.isImplicit ? '—' : formatCurrency(cycle.newSpend)}${Number(cycle.cashbackAmount) > 0 ? ` · แคชแบค ${formatCurrency(cycle.cashbackAmount)}` : ''}`}
                     </span>
-                    <span className="text-xs text-tertiary">
+                    <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">
                       {`ยกไป ${formatBalance(cycle.closingBalance)}${cycle.interest > 0 ? ` (+ดบ ${formatCurrency(cycle.interest)})` : ''}`}
                     </span>
                   </div>
