@@ -29,7 +29,8 @@ import {
   getPayableCycleMonth,
   resolveCardDueDate,
   isLoanCardType,
-  CARD_TYPE_LABELS
+  CARD_TYPE_LABELS,
+  getPlanInstallmentTotal
 } from '../../src/shared/utils/creditCardUtils';
 import { buildRevolvingCyclesForData } from '../../src/shared/utils/creditCardRevolving';
 import {
@@ -643,7 +644,7 @@ function buildCardSection(title: string, events: CardDueEvent[], startIndex: num
     const dateLine = `   📅 ${event.dueDateText} (${describeCardTiming(event)})`;
     const revolvingLine = buildRevolvingLine(event.revolving);
     const itemLines = event.items.map(item => (
-      `   • ${item.plan.itemName} — งวด ${item.row.no}/${item.plan.months} (เหลืออีก ${item.remaining} งวด) ${formatAmount(item.row.payment)} บาท`
+      `   • ${item.plan.itemName} — งวด ${item.row.no}/${getPlanInstallmentTotal(item.plan)} (เหลืออีก ${item.remaining} งวด) ${formatAmount(item.row.payment)} บาท`
     ));
     return [head, dateLine, ...(revolvingLine ? [revolvingLine] : []), ...itemLines].join('\n');
   });
@@ -721,7 +722,7 @@ function buildFlexCardEventBlock(event: CardDueEvent): FlexComponent[] {
   const revolvingLineText = buildRevolvingLine(event.revolving);
   const revolvingLine = revolvingLineText ? textComponent(revolvingLineText.trimStart(), 'xs', LINE_THEME.textSecondary) : null;
   const itemLines = event.items.map(item => textComponent(
-    `${item.plan.itemName} — งวด ${item.row.no}/${item.plan.months} (เหลืออีก ${item.remaining} งวด) ${formatAmount(item.row.payment)} บาท`,
+    `${item.plan.itemName} — งวด ${item.row.no}/${getPlanInstallmentTotal(item.plan)} (เหลืออีก ${item.remaining} งวด) ${formatAmount(item.row.payment)} บาท`,
     'xs', LINE_THEME.textSecondary
   ));
   return [headRow, timingLine, ...(revolvingLine ? [revolvingLine] : []), ...itemLines];
@@ -850,7 +851,7 @@ function buildLoanSectionLines(title: string, events: LoanDueEvent[], startIndex
     // Decision A1: จำนวนเงินอยู่ตรงนี้ครั้งเดียว — บรรทัดงวดด้านล่างไม่พิมพ์ซ้ำ
     lines.push(`${startIndex + index + 1}. ${event.name} (${event.typeLabel}) — ${formatAmount(event.total)} บาท`);
     lines.push(`   📅 ${event.dueDateText} (${describeCardTiming(event)})`);
-    lines.push(`   • ${event.plan.itemName} — งวด ${event.row.no}/${event.plan.months} (เหลืออีก ${event.remaining} งวด)`);
+    lines.push(`   • ${event.plan.itemName} — งวด ${event.row.no}/${getPlanInstallmentTotal(event.plan)} (เหลืออีก ${event.remaining} งวด)`);
   });
   return lines;
 }
@@ -906,7 +907,7 @@ function buildFlexLoanEventBlock(event: LoanDueEvent): FlexComponent[] {
   const timingColor = (event.status === 'due' || event.status === 'overdue') ? LINE_THEME.danger : LINE_THEME.warning;
   const timingLine = textComponent(`📅 ${event.dueDateText} (${describeCardTiming(event)})`, 'xs', timingColor);
   const scheduleLine = textComponent(
-    `${event.plan.itemName} — งวด ${event.row.no}/${event.plan.months} (เหลืออีก ${event.remaining} งวด)`,
+    `${event.plan.itemName} — งวด ${event.row.no}/${getPlanInstallmentTotal(event.plan)} (เหลืออีก ${event.remaining} งวด)`,
     'xs', LINE_THEME.textSecondary
   );
   return [headRow, timingLine, scheduleLine];

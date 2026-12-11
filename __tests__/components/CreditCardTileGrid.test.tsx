@@ -134,22 +134,26 @@ describe('CreditCardTileGrid', () => {
     expect(screen.getByTestId('cc-tile-overdue-installments')).toHaveTextContent('เลยกำหนด 1 งวด');
   });
 
-  // fix1 §(b) (architecture-review-loan-payment-corrections.md risk list — "stale months denominator
-  // after a shortened schedule"): checked for a real bug here and found none. This tile's `plans` rows
-  // are deliberately a lightweight "does this card have a row due this month" probe (one row, just to
-  // find the current installment no.) — not the full table (that's CreditCardDetail.tsx's job, which is
-  // where schedule.length is the correct total — see CreditCardDetailLoan.test.tsx's own fix1 §(b) case).
-  // `plan.months` is the only total this component ever has, prepayment-shortened or not, so preferring
-  // it (falling back to schedule.length only when months is missing, e.g. a malformed plan) is correct
-  // as-is. This is a regression test for that invariant, not a behavior change.
-  test('fix1 §(b): loan subline "งวดที่ N จาก M" total is plan.months, not the probe row\'s schedule.length', () => {
+  // spec.md §5 #2 (supersedes the earlier fix1 §(b) pin): the `plans` this grid receives are the full
+  // summarised plans from GET /api/credit-cards/plans (credits.tsx -> CreditCardDashboard), so the
+  // schedule is the whole table. A loan whose override closed it early (or a prepaid loan) has fewer
+  // rows than `months`; the total is the row count (getPlanInstallmentTotal), months only as fallback.
+  const loanSchedule = (count: number, dueMonth: string) => Array.from({ length: count }, (_, index) => (
+    { no: index + 1, dueMonth: index === 12 ? dueMonth : `row-${index + 1}`, payment: 1000 }
+  ));
+
+  test('spec §5 #2: loan subline "งวดที่ N จาก M" — unshortened plan shows months', () => {
     const dueMonth = '2026-06';
-    // Deliberately a single-row "is there a row due this month" probe, per this component's real contract —
-    // schedule.length (1) must NOT leak into the displayed total.
-    const probeSchedule = [{ no: 13, dueMonth, payment: 1000 }];
-    const plans = [{ cardId: 'a', cardType: 'home_loan', status: 'ongoing', months: 240, schedule: probeSchedule }];
+    const plans = [{ cardId: 'a', cardType: 'home_loan', status: 'ongoing', months: 240, schedule: loanSchedule(240, dueMonth) }];
     render(<CreditCardTileGrid cards={[{ ...CARDS[0], cardType: 'home_loan', dueMonth }]} plans={plans} />);
     expect(screen.getByTestId('cc-tile-a')).toHaveTextContent('งวดที่ 13 จาก 240');
+  });
+
+  test('spec §5 #2: early-closed loan shows the schedule row count, not months', () => {
+    const dueMonth = '2026-06';
+    const plans = [{ cardId: 'a', cardType: 'home_loan', status: 'ongoing', months: 240, schedule: loanSchedule(200, dueMonth) }];
+    render(<CreditCardTileGrid cards={[{ ...CARDS[0], cardType: 'home_loan', dueMonth }]} plans={plans} />);
+    expect(screen.getByTestId('cc-tile-a')).toHaveTextContent('งวดที่ 13 จาก 200');
   });
 });
 

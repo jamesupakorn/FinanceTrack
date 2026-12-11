@@ -35,6 +35,7 @@ export {
   REVOLVING_KEY_RE,
   round2,
   toAmount,
+  getPlanInstallmentTotal,
   addMonths,
   getCurrentMonthKey,
   getDaysInMonthKey,

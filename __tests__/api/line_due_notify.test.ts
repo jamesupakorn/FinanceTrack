@@ -10,6 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import * as creditCardRevolving from '../../src/shared/utils/creditCardRevolving';
 import { getCurrentDateInfo } from '../../src/shared/utils/dateUtils';
+import { addMonths } from '../../src/shared/utils/creditCardBasics';
 import { buildEffectiveSchedule, reviseEffectiveScheduleTail } from '../../src/shared/utils/creditCardAmortization';
 import { collectLoanDueEvents, deriveLoanHeaderTitle, buildLoanMessage, buildLoanFlex } from '../../pages/api/line_due_notify';
 import type { CreditPlan } from '../../src/shared/utils/backend/creditCardStore';
@@ -1054,9 +1055,17 @@ describe('deriveLoanHeaderTitle / buildLoanMessage / buildLoanFlex (loan-install
   const TARGET_DATE = '2026-12-03'; // target.day = 3 → matches UX_SPEC §9's sample ("วันที่ 3 ธ.ค. 2569")
   const target = getCurrentDateInfo(TARGET_DATE)!;
 
+  // Full 240-row schedule (rows 1..12 paid, row 13 due 2026-12) — the denominator of "งวด n/total" is
+  // the schedule's row count (spec.md §5, getPlanInstallmentTotal), equal to months for an unshortened loan.
+  const loanRows = (count: number) => Array.from({ length: count }, (_, index) => ({
+    no: index + 1,
+    dueMonth: addMonths('2025-12', index),
+    payment: 7164.31,
+    paid: index < 12
+  }));
   const loanPlan: CreditPlan = {
     id: 'plan-1', cardId: 'loan-1', itemName: 'สัญญาเลขที่ 123456789', months: 240, status: 'ongoing',
-    schedule: [{ no: 13, dueMonth: '2026-12', payment: 7164.31, paid: false }]
+    schedule: loanRows(240)
   };
 
   // ตรงกับตัวอย่างจริงใน UX_SPEC §9 ทุกตัวอักษร: KBank บ้านลาดพร้าว, home_loan, ครบกำหนดอีก 2 วัน
@@ -1064,7 +1073,7 @@ describe('deriveLoanHeaderTitle / buildLoanMessage / buildLoanFlex (loan-install
     return {
       card: { id: 'loan-1', name: 'KBank บ้านลาดพร้าว', cardType: 'home_loan', dueDay: 5 },
       plan: loanPlan,
-      row: loanPlan.schedule![0],
+      row: loanPlan.schedule![12],
       remaining: 228,
       name: 'KBank บ้านลาดพร้าว',
       typeLabel: 'สินเชื่อบ้าน',
@@ -1170,6 +1179,14 @@ describe('deriveLoanHeaderTitle / buildLoanMessage / buildLoanFlex (loan-install
       expect(message.split('3,500').length - 1).toBe(1);
     });
 
+    it('spec §5 #8: early-closed loan (schedule shorter than months) → denominator is the row count', () => {
+      const shortened: CreditPlan = { ...loanPlan, schedule: loanRows(200) };
+      const event = { ...makeDueSoonLoanEvent(), plan: shortened, row: shortened.schedule![12], remaining: 188 };
+      const message = buildLoanMessage(target, [event]);
+      expect(message).toContain('   • สัญญาเลขที่ 123456789 — งวด 13/200 (เหลืออีก 188 งวด)');
+      expect(message).not.toContain('/240');
+    });
+
     it('ลิงก์ CTA ต้องชี้ไป /credits ไม่ใช่ /credit-cards', () => {
       const message = buildLoanMessage(target, [makeDueSoonLoanEvent()]);
       expect(message).toContain('https://finance-track-one.vercel.app/credits');
@@ -1195,6 +1212,14 @@ describe('deriveLoanHeaderTitle / buildLoanMessage / buildLoanFlex (loan-install
       expect(amountNodes.length).toBeGreaterThanOrEqual(1);
       expect(nodes.some(text => text.includes('KBank บ้านลาดพร้าว (สินเชื่อบ้าน)'))).toBe(true);
       expect(nodes.some(text => text === 'ครบกำหนดชำระ')).toBe(true);
+    });
+
+    it('spec §5 #9: early-closed loan → Flex schedule node uses the row count', () => {
+      const shortened: CreditPlan = { ...loanPlan, schedule: loanRows(200) };
+      const event = { ...makeDueSoonLoanEvent(), plan: shortened, row: shortened.schedule![12], remaining: 188 };
+      const flex = buildLoanFlex(target, [event]);
+      if (!flex) throw new Error('expected a flex bubble');
+      expect(collectFlexTextNodes(flex)).toContain('สัญญาเลขที่ 123456789 — งวด 13/200 (เหลืออีก 188 งวด)');
     });
 
     it('ธีมสว่าง (ไม่ใช่ธีมมืด) และ CTA ชี้ไป /credits', () => {

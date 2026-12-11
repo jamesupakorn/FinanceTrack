@@ -8,7 +8,7 @@
  */
 
 import type { KeyboardEvent } from 'react';
-import { PLAN_STATUS, resolveCardDueDate, formatIsoDateTH } from '../../shared/utils/creditCardUtils';
+import { PLAN_STATUS, resolveCardDueDate, formatIsoDateTH, getPlanInstallmentTotal } from '../../shared/utils/creditCardUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { Icons } from './Icons';
 import { BTN_GHOST, CARD, FOCUS_RING, SECTION_TITLE } from './CreditCardDashboard';
@@ -76,7 +76,7 @@ export function groupOngoingPlansByCard<C extends PlansBreakdownCard, P extends 
     const firstRow = unpaid.find(Boolean);
     if (!next && firstRow) next = { payment: firstRow.payment, dueMonth: firstRow.dueMonth };
     const scheduleState: PlanRowData['scheduleState'] = next ? 'next' : (schedule.length > 0 ? 'allPaid' : 'none');
-    const row: PlanRowData<P> = { plan, remaining: unpaid.length, total: plan.months, next, scheduleState };
+    const row: PlanRowData<P> = { plan, remaining: unpaid.length, total: getPlanInstallmentTotal(plan), next, scheduleState };
     const list = byCard.get(plan.cardId);
     if (list) list.push(row); else byCard.set(plan.cardId, [row]);
   });

@@ -700,7 +700,9 @@ export default function CreditCardsPage() {
         const serverSchedule: InstallmentScheduleEntry[] = Array.isArray(created?.plan?.schedule)
           ? created.plan.schedule
           : [];
-        const lastMonth = addMonths(planValues.startMonth, planValues.months - 1);
+        // สินเชื่อที่ตั้งค่างวดสูงกว่าที่คำนวณอาจปิดก่อนครบ months (BR-CC-044) — ใช้เดือนของแถวสุดท้ายจาก server ก่อน
+        const serverLastDueMonth = serverSchedule[serverSchedule.length - 1]?.dueMonth;
+        const lastMonth = serverLastDueMonth || addMonths(planValues.startMonth, planValues.months - 1);
         // ตารางรายจ่ายวางงวดไว้ในเดือนที่ครบกำหนด (spec-credit-card-due-month-placement DP-1/DP-5)
         // ไม่พบบัตร => ข้อความเดิม (เดือนรอบบิล)
         // GET /api/credit-cards ส่ง statementDay มาด้วย (summariseCard spread การ์ดทั้งใบ) แต่ type ในหน้านี้ไม่ได้ประกาศไว้

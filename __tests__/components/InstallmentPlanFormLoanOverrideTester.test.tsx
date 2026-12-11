@@ -105,18 +105,57 @@ describe('InstallmentPlanForm override — tester supplement', () => {
     expect(icon).toHaveAttribute('width', '14');
   });
 
-  test('UX Review 2: final row < 0.5× X → text-warn', async () => {
+  test('spec §4 (early close): final row < 0.5× X with X above the calculated payment → no warning', async () => {
+    // Previously warned (UX Review 2 low branch). A small final row is now the expected result of
+    // over-paying, so the < 0.5× branch is suppressed whenever X > calculated (spec.md §4).
     const user = userEvent.setup();
     render(<InstallmentPlanForm open cards={[loan]} lockedCardId="cc_loan_1" />);
     await fillLoan(user);
-    // pick an X where the final row is a small remainder
     const calc = expected(103).calculated.monthlyPayment;
     const x = round2(calc * 1.08);
     const { overridden } = expected(x);
+    expect(overridden.schedule).toHaveLength(12); // no early close at this X
     expect(overridden.schedule[11].payment).toBeLessThan(x * 0.5);
     await user.type(screen.getByLabelText(FIELD), String(x));
     await user.tab();
-    expect(previewValue('ยอดงวดสุดท้าย')).toHaveClass('text-warn');
+    const value = previewValue('ยอดงวดสุดท้าย');
+    expect(value).toHaveClass('text-primary');
+    expect(value).not.toHaveClass('text-warn');
+    expect(value.querySelector('svg')).toBeNull();
+  });
+
+  test('AC-EC-6: X well above calculated closes early — no error, true last month, installment count, no warning', async () => {
+    const user = userEvent.setup();
+    const onSubmit = jest.fn();
+    render(<InstallmentPlanForm open cards={[loan]} lockedCardId="cc_loan_1" onSubmit={onSubmit} />);
+    await fillLoan(user);
+    const x = 300; // calculated ≈ 103.28 → closes at row 5
+    const { overridden } = expected(x);
+    const k = overridden.schedule.length;
+    expect(k).toBeLessThan(12);
+    await user.type(screen.getByLabelText(FIELD), String(x));
+    await user.tab();
+    const field = screen.getByLabelText(FIELD);
+    expect(field).not.toHaveAttribute('aria-invalid');
+    expect(document.getElementById('plan-monthlyPaymentOverride-error')).toBeNull();
+    expect(previewValue('จำนวนงวด')).toHaveTextContent(`ผ่อนทั้งหมด ${k} งวด (จาก 12 งวด)`);
+    const lastRow = overridden.schedule[k - 1];
+    expect(lastRow.payment).toBeLessThanOrEqual(x);
+    const finalValue = previewValue('ยอดงวดสุดท้าย');
+    expect(finalValue).toHaveTextContent(`${formatCurrency(lastRow.payment)} บาท`);
+    expect(finalValue).toHaveClass('text-primary');
+    expect(finalValue.querySelector('svg')).toBeNull();
+    expect(previewValue('ยอดชำระทั้งหมด')).toHaveTextContent(`${formatCurrency(overridden.totalPayable)} บาท`);
+  });
+
+  test('AC-EC-6: helper text explains the early-close behaviour; no count row without early close', async () => {
+    const user = userEvent.setup();
+    render(<InstallmentPlanForm open cards={[loan]} lockedCardId="cc_loan_1" />);
+    await fillLoan(user);
+    expect(document.getElementById('ip-payment-override-help')).toHaveTextContent('สินเชื่อจะปิดเร็วขึ้นและงวดสุดท้ายจะเป็นยอดที่เหลือ');
+    await user.type(screen.getByLabelText(FIELD), '100');
+    await user.tab();
+    expect(within(previewBox()).queryByText('จำนวนงวด')).toBeNull();
   });
 
   test('AC-LPO-18: a helper-rejected override shows the mapped FR-7 text under the field and blocks submit', async () => {

@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import CreditCardTile, { type TileCard } from '../../src/frontend/components/CreditCardTile';
 import CreditCardTileGrid from '../../src/frontend/components/CreditCardTileGrid';
 import { CardMenu } from '../../src/frontend/components/CreditCardDashboard';
-import { getCurrentMonthKey } from '../../src/shared/utils/creditCardUtils';
+import { addMonths, getCurrentMonthKey } from '../../src/shared/utils/creditCardUtils';
 
 const loan: TileCard = {
   id: 'cc_loan_1', name: 'บ้านลาดพร้าว', color: '#138f2d', bankIssuer: 'kbank', bankName: 'กสิกรไทย', last4: '1234',
@@ -113,7 +113,9 @@ test('P3-1: the name/chip row wraps; neither the chip nor the name truncates', (
 
 test('grid derives loan progress from plans: current-month row number and the any-status plan gate', () => {
   const month = getCurrentMonthKey();
-  const plans = [{ id: 'ip_1', cardId: 'cc_loan_1', status: 'ongoing', months: 240, schedule: [{ no: 13, dueMonth: month, paid: false }] }];
+  // full 240-row schedule with row 13 due this month (the tile total is the schedule's row count)
+  const schedule = Array.from({ length: 240 }, (_, index) => ({ no: index + 1, dueMonth: addMonths(month, index - 12), paid: index < 12 }));
+  const plans = [{ id: 'ip_1', cardId: 'cc_loan_1', status: 'ongoing', months: 240, schedule }];
   render(<CreditCardTileGrid cards={[{ ...ongoingLoan, dueMonth: month }, { ...loan, id: 'cc_loan_2' }]} plans={plans} />);
   expect(screen.getByTestId('cc-tile-cc_loan_1')).toHaveTextContent('งวดที่ 13 จาก 240');
   expect(within(screen.getByTestId('cc-tile-cc_loan_2')).getByTestId('cc-tile-loan-empty')).toBeInTheDocument();
