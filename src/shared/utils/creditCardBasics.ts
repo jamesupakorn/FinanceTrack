@@ -169,6 +169,17 @@ export function toAmount(value: number | string): number {
 }
 
 /**
+ * จำนวนงวดจริงของแผนผ่อน (ตัวหารของป้าย "งวด n/total") — ใช้ความยาว schedule ก่อน
+ * (สินเชื่อที่ตั้งค่างวดสูงกว่าที่คำนวณอาจปิดก่อนครบ `months`, BR-CC-044)
+ * แล้วจึง fallback เป็น `Number(months) || 0` เมื่อไม่มี schedule หรือ schedule ว่าง
+ * เมื่อ schedule.length === months ผลลัพธ์เท่ากับ months เดิมทุกประการ
+ */
+export function getPlanInstallmentTotal(plan: { schedule?: unknown; months?: unknown }): number {
+  if (Array.isArray(plan.schedule) && plan.schedule.length > 0) return plan.schedule.length;
+  return Number(plan.months) || 0;
+}
+
+/**
  * บวก/ลบเดือนบน month key แบบ YYYY-MM (ทดปีให้ถูกต้อง)
  */
 export function addMonths(monthKey: string, offset: number = 0): string {

@@ -27,7 +27,8 @@ import {
   MAX_ACTIVE_PLANS_PER_USER,
   PLAN_STATUS,
   isLoanCardType,
-  getCurrentMonthKey
+  getCurrentMonthKey,
+  getPlanInstallmentTotal
 } from '../../../src/shared/utils/creditCardUtils';
 import { createLoanPlan } from '../../../src/shared/utils/backend/loanPlanFactory';
 import { withAudit } from '../../../lib/auditedMutation';
@@ -142,7 +143,7 @@ function buildMonthInstallmentItems(data: CreditData, month: string) {
         itemName: plan.itemName,
         no: row.no,
         dueMonth: row.dueMonth,
-        months: plan.months,
+        months: getPlanInstallmentTotal(plan),
         payment: row.payment,
         paid: row.paid === true
       });

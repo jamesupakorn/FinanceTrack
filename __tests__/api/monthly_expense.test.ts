@@ -186,9 +186,14 @@ describe('/api/monthly_expense (Mongo mode)', () => {
   });
 
   it('3. GET for a month with no doc but a due installment row returns 200 derived-only shape (AC-31), keyed by the real computed cci_ key', async () => {
+    // Full 3-row schedule: the "(งวด n/total)" denominator is the schedule's row count
+    // (getPlanInstallmentTotal, spec.md §5), which equals months for a real non-loan plan.
+    const fullSchedule = ['2026-08', '2026-09', '2026-10'].map((dueMonth, index) => (
+      { no: index + 1, dueMonth, payment: 300, principal: 300, interest: 0, paid: false, paidAt: null, paidSource: null }
+    ));
     await seedCreditDoc(USER_A, {
       cards: [makeCard()],
-      plans: [makePlan()]
+      plans: [makePlan({ schedule: fullSchedule })]
     });
     const key = buildRevolvingRowKey(makeCard().id);
 

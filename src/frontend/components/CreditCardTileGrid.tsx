@@ -18,7 +18,7 @@ import {
   sortCardsByDue,
   type OverduePlanLike
 } from '../../shared/utils/frontend/creditCardTileUtils';
-import { getCurrentMonthKey, isLoanCardType } from '../../shared/utils/creditCardUtils';
+import { getCurrentMonthKey, getPlanInstallmentTotal, isLoanCardType } from '../../shared/utils/creditCardUtils';
 import CreditCardTile, { type LoanPlanProgress, type TileCard, type TileCardAction } from './CreditCardTile';
 import CreditCardFilterBar from './CreditCardFilterBar';
 import { BTN_GHOST } from './CreditCardDashboard';
@@ -34,7 +34,8 @@ function describeLoanProgress(card: TileCard, plans: readonly OverduePlanLike[])
   const schedule = (Array.isArray(plan.schedule) ? plan.schedule : []) as Array<{ no?: unknown; dueMonth?: unknown } | null>;
   const month = card.dueMonth || getCurrentMonthKey();
   const row = schedule.find(item => item?.dueMonth === month);
-  const months = Number(plan.months) || schedule.length;
+  // schedule ก่อน: สินเชื่อที่ปิดก่อนครบ months (override สูงกว่าค่างวดที่คำนวณ, BR-CC-044) มีแถวน้อยกว่า months
+  const months = getPlanInstallmentTotal(plan);
   const no = Number(row?.no);
   return { hasPlan: true, currentNo: Number.isFinite(no) && no > 0 ? no : null, months };
 }

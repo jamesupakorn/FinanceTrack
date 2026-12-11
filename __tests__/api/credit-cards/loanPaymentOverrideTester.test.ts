@@ -319,4 +319,102 @@ describe.each<Mode>(['json', 'mongo'])('plans API — monthlyPaymentOverride tes
     expect(stored.schedule[0].payment).toBe(120000);
     expect(stored.monthlyPayment).toBe(120000);
   });
+
+  // --- early close: X above the calculated installment (spec.md §1/§3, AC-EC-1/2/5/9) -------------
+
+  const EARLY_X = 20000; // calculated ≈ 10,328 on INPUT → closes at row 7 of 12
+
+  function expectEarlyClosed(stored: Row) {
+    const schedule = stored.schedule as Row[];
+    expect(schedule.length).toBeLessThan(12);
+    expect(stored.months).toBe(12); // the entered term is never rewritten
+    schedule.slice(0, -1).forEach(row => expect(row.payment).toBe(EARLY_X));
+    expect(schedule[schedule.length - 1].payment).toBeLessThanOrEqual(EARLY_X);
+    expect(stored.monthlyPayment).toBe(EARLY_X);
+    expect(round2(schedule.reduce((s, row) => s + row.principal, 0))).toBe(120000);
+    expect(stored.totalPayable).toBe(round2(schedule.reduce((s, row) => s + row.payment, 0)));
+    expect(stored).not.toHaveProperty('changedPayment');
+    expect(stored).not.toHaveProperty('monthlyPaymentOverride');
+    const preview = clientPreview(INPUT, EARLY_X);
+    if (!preview.ok) throw new Error(preview.reason);
+    expect(schedule.map(r => [r.no, r.dueMonth, r.payment, r.principal, r.interest]))
+      .toEqual(preview.value.schedule.map(r => [r.no, r.dueMonth, r.payment, r.principal, r.interest]));
+  }
+
+  it('AC-EC-5: POST with X above calc stores the shortened schedule, months unchanged, one audit entry', async () => {
+    await seed({ cards: [LOAN] });
+    const res = await call('POST', { plan: INPUT, monthlyPaymentOverride: EARLY_X });
+    expect(res.status).toBe(200);
+    expectEarlyClosed((await readDoc()).plans[0]);
+    expect(await auditEvents()).toHaveLength(1);
+  });
+
+  it('AC-EC-5: PUT with X above calc stores k rows; same-X re-save is idempotent; name-only keeps k rows; no X restores N rows', async () => {
+    await seed({ cards: [LOAN] });
+    const planId = await createLoanPlan();
+
+    expect((await call('PUT', { planId, patch: { ...INPUT }, monthlyPaymentOverride: EARLY_X })).status).toBe(200);
+    const first = (await readDoc()).plans[0];
+    expectEarlyClosed(first);
+
+    expect((await call('PUT', { planId, patch: { ...INPUT, itemName: 'ชื่อใหม่' }, monthlyPaymentOverride: EARLY_X })).status).toBe(200);
+    const resaved = (await readDoc()).plans[0];
+    expect(resaved.schedule).toEqual(first.schedule);
+    expect(resaved.totalPayable).toBe(first.totalPayable);
+
+    expect((await call('PUT', { planId, patch: { itemName: 'ชื่ออย่างเดียว' } })).status).toBe(200);
+    const renamed = (await readDoc()).plans[0];
+    expect(renamed.itemName).toBe('ชื่ออย่างเดียว');
+    expect(renamed.schedule).toEqual(first.schedule);
+
+    expect((await call('PUT', { planId, patch: { ...INPUT } })).status).toBe(200);
+    const restored = (await readDoc()).plans[0];
+    expect(restored.schedule).toHaveLength(12);
+    expect(restored.monthlyPayment).toBe(buildSchedule({ ...INPUT, calcMethod: 'effective' }).monthlyPayment);
+  });
+
+  it('AC-EC-5: a client-supplied schedule is ignored on an early-close PUT', async () => {
+    await seed({ cards: [LOAN] });
+    const planId = await createLoanPlan();
+    const res = await call('PUT', {
+      planId,
+      patch: { ...INPUT, schedule: [{ no: 1, payment: 1 }], monthlyPayment: 1, totalPayable: 1 },
+      monthlyPaymentOverride: EARLY_X
+    });
+    expect(res.status).toBe(200);
+    expectEarlyClosed((await readDoc()).plans[0]);
+  });
+
+  it('spec §5 #11: GET ?month= items report months = schedule.length for a shortened loan, = months for a control', async () => {
+    await seed({ cards: [LOAN] });
+    await createLoanPlan({ monthlyPaymentOverride: EARLY_X });
+    await createLoanPlanSecondCard();
+    const { signSession, createSessionId, SESSION_COOKIE_NAME } = sessionCookie;
+    const { req, res } = createMocks({
+      method: 'GET',
+      query: { month: '2027-02' },
+      cookies: { [SESSION_COOKIE_NAME]: signSession(USER_A, createSessionId()) }
+    });
+    await plansHandler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    const doc = await readDoc();
+    const body = JSON.parse(res._getData());
+    const byPlan = new Map((body.items as Row[]).map(item => [item.planId, item]));
+    const shortened = doc.plans.find(plan => plan.cardId === LOAN_ID)!;
+    const control = doc.plans.find(plan => plan.cardId === CARD_ID)!;
+    expect(byPlan.get(shortened.id)!.months).toBe(shortened.schedule.length);
+    expect(byPlan.get(shortened.id)!.months).toBeLessThan(12);
+    expect(byPlan.get(control.id)!.months).toBe(12);
+    // display-only: the stored term is untouched
+    expect(shortened.months).toBe(12);
+  });
+
+  async function createLoanPlanSecondCard() {
+    const doc = await readDoc();
+    await seed({ cards: [LOAN, CARD], plans: doc.plans });
+    const created = await call('POST', {
+      plan: { cardId: CARD_ID, itemName: 'ทีวี', totalPrice: 1200, months: 12, startMonth: '2027-01', purchaseDate: '2026-12-01' }
+    });
+    expect(created.status).toBe(200);
+  }
 });

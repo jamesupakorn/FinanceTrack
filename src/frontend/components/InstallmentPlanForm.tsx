@@ -368,7 +368,11 @@ export default function InstallmentPlanForm({
       calculatedMonthlyPayment: computed.monthlyPayment,
       overrideActive: false,
       overrideError: null as string | null,
-      finalRowPayment: undefined as number | undefined
+      finalRowPayment: undefined as number | undefined,
+      // จำนวนงวดจริงเทียบกับระยะเวลาที่กรอก — override สูงกว่าค่างวดที่คำนวณอาจปิดก่อนครบ (BR-CC-044)
+      installmentCount: computed.schedule.length,
+      termMonths: result.value.months,
+      closesEarly: false
     };
 
     // ค่างวดกำหนดเอง (BR-CC-044, I-5): preview-only, แยกจาก buildSchedule ด้านบนเพื่อให้ยังมี
@@ -396,7 +400,9 @@ export default function InstallmentPlanForm({
       firstMonth: overriddenSchedule[0]?.dueMonth || '',
       lastMonth: overriddenSchedule[overriddenSchedule.length - 1]?.dueMonth || '',
       overrideActive: true,
-      finalRowPayment: overriddenSchedule[overriddenSchedule.length - 1]?.payment
+      finalRowPayment: overriddenSchedule[overriddenSchedule.length - 1]?.payment,
+      installmentCount: overriddenSchedule.length,
+      closesEarly: overriddenSchedule.length < result.value.months
     };
   }, [previewToken]);
 
@@ -567,8 +573,12 @@ export default function InstallmentPlanForm({
   const isPrefilledOverride = prefillOverride !== '' && form.monthlyPaymentOverride === prefillOverride;
   const finalRowRegularAmount = preview?.overrideActive ? preview.monthlyPayment : 0;
   const finalRowAmount = preview?.overrideActive ? (preview.finalRowPayment ?? 0) : 0;
-  const finalRowWarning = Boolean(preview?.overrideActive) && finalRowRegularAmount > 0
-    && (finalRowAmount > finalRowRegularAmount * 1.5 || finalRowAmount < finalRowRegularAmount * 0.5);
+  // งวดสุดท้ายที่เล็กเป็นผลปกติของการจ่ายสูงกว่าค่างวดที่คำนวณ (ปิดเร็วหรือไม่ก็ตาม) — เตือนเฉพาะกรณีงวดสุดท้ายก้อนใหญ่
+  const overrideAboveCalculated = Boolean(preview?.overrideActive)
+    && finalRowRegularAmount > (preview?.calculatedMonthlyPayment ?? 0);
+  const finalRowWarning = Boolean(preview?.overrideActive) && finalRowRegularAmount > 0 && !preview?.closesEarly
+    && (finalRowAmount > finalRowRegularAmount * 1.5
+      || (!overrideAboveCalculated && finalRowAmount < finalRowRegularAmount * 0.5));
 
   return (
     <div
@@ -872,7 +882,7 @@ export default function InstallmentPlanForm({
                   <span id="ip-payment-override-help" className={HELPER}>
                     {isPrefilledOverride
                       ? `ค่างวดนี้กำหนดเองไว้ก่อนหน้า — ลบออกเพื่อกลับไปใช้ค่าที่ระบบคำนวณ (${formatCurrency(preview?.calculatedMonthlyPayment ?? 0)} บาท)`
-                      : 'เว้นว่างเพื่อใช้ค่างวดที่ระบบคำนวณ · ทุกงวดจะเท่ากับยอดนี้ ยกเว้นงวดสุดท้ายที่ปรับให้ปิดยอดพอดี'}
+                      : 'เว้นว่างเพื่อใช้ค่างวดที่ระบบคำนวณ · ทุกงวดจะเท่ากับยอดนี้ ยกเว้นงวดสุดท้ายที่ปรับให้ปิดยอดพอดี — ถ้าใส่มากกว่าค่างวดที่คำนวณ สินเชื่อจะปิดเร็วขึ้นและงวดสุดท้ายจะเป็นยอดที่เหลือ'}
                   </span>
                   {overrideFieldError && <span id="plan-monthlyPaymentOverride-error" className={ERROR_TEXT}>{overrideFieldError}</span>}
                 </div>
@@ -896,6 +906,9 @@ export default function InstallmentPlanForm({
                   )}
                   <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">งวดแรก</span><span className="font-semibold text-primary">{formatMonthKeyTH(preview.firstMonth)}</span></div>
                   <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">งวดสุดท้าย</span><span className="font-semibold text-primary">{formatMonthKeyTH(preview.lastMonth)}</span></div>
+                  {preview.closesEarly && (
+                    <div className="flex items-center justify-between gap-space-3 text-sm"><span className="text-tertiary">จำนวนงวด</span><span className="font-semibold text-primary">{`ผ่อนทั้งหมด ${preview.installmentCount} งวด (จาก ${preview.termMonths} งวด)`}</span></div>
+                  )}
                   <button type="button" className={`min-h-11 rounded-sm border border-border-default bg-surface-1 text-sm font-semibold text-secondary ${FOCUS_RING}`} onClick={() => setScheduleOpen(value => !value)} aria-expanded={scheduleOpen}>{scheduleOpen ? 'ซ่อนตารางผ่อน' : 'ดูตารางผ่อนทั้งหมด'}</button>
                   {scheduleOpen && (
                     <div className="mt-space-2 max-h-[260px] overflow-auto">

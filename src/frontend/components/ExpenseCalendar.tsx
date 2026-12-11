@@ -19,6 +19,7 @@ import {
   diffDaysFromToday,
   formatIsoDateTH,
   describeDueDistance,
+  getPlanInstallmentTotal,
   PLAN_STATUS
 } from '../../shared/utils/creditCardUtils';
 import { formatMonthKeyTH } from '../../shared/utils/dateUtils';
@@ -411,7 +412,7 @@ export default function ExpenseCalendar({
                   )}
                   {event.source === 'installment' && event.plan && (
                     <span className={metaText}>
-                      {`${plan?.itemName} · งวด ${event.installmentNo}/${plan?.months}`}
+                      {`${plan?.itemName} · งวด ${event.installmentNo}/${plan ? getPlanInstallmentTotal(plan) : undefined}`}
                     </span>
                   )}
                   {!event.paid && <span className={metaText}>{describeDueDistance(diffDays)}</span>}

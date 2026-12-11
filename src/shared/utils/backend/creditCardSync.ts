@@ -29,6 +29,7 @@ import {
   isCreditCardRowKey,
   isValidPaymentAction,
   round2,
+  getPlanInstallmentTotal,
   MAX_REVOLVING_CYCLES_PER_CARD,
   PLAN_STATUS,
   CARD_TYPE_LABELS,
@@ -246,7 +247,7 @@ export function buildInstallmentExpenseRows(
       // valid, matchable key either — behavior-preserving.
       if (row.no === undefined) return;
       rows[buildInstallmentRowKey(planId, row.no)] = {
-        name: `${plan.itemName} (งวด ${row.no}/${plan.months})`,
+        name: `${plan.itemName} (งวด ${row.no}/${getPlanInstallmentTotal(plan)})`,
         actual: Number(row.payment) || 0,
         account: resolveRowAccount(card, bankAccounts),
         paid: row.paid === true,
@@ -445,7 +446,7 @@ function computeCardMonthState(card: SyncCard, creditData: CreditDataLike, month
       if (row.no === undefined) return;
       installments.push({
         key: buildInstallmentRowKey(planId, row.no),
-        name: `${plan.itemName} (งวด ${row.no}/${plan.months})`,
+        name: `${plan.itemName} (งวด ${row.no}/${getPlanInstallmentTotal(plan)})`,
         amount: Number(row.payment) || 0,
         paid: row.paid === true
       });

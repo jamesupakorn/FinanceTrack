@@ -467,8 +467,12 @@ export function correctLoanPayment(
  * Sets the monthly installment of a loan plan to a user-chosen amount (BR-CC-044, ADR-038).
  * Rows 1…N-1 are driven to `paymentInput` by repeatedly applying the existing
  * `editFutureLoanInstallment` for each row in order; row N trues up to close the balance
- * (the same amortization tail that `editFutureLoanInstallment` already produces). This is the
- * only algorithm used — there is no new amortization math here (ADR-038 §1).
+ * (the same amortization tail that `editFutureLoanInstallment` already produces) — or, if the
+ * amount clears the balance at an earlier row k >= 2, row k pays the remaining payoff and the
+ * schedule ends there (k rows; the stored `months` term is not changed). Row-1 failures
+ * (amount above / equal to the row-1 payoff) are still rejected. No new amortization math is
+ * introduced: the closing row is the same "remaining balance + its interest" final row that
+ * `amortizeTail` and `recordLoanPayment` already produce (ADR-038 §1).
  */
 export function applyLoanMonthlyPaymentOverride(
   input: LoanMathPlan,
@@ -483,12 +487,49 @@ export function applyLoanMonthlyPaymentOverride(
 
   for (let no = 1; no <= totalRows - 1; no += 1) {
     const result = editFutureLoanInstallment(current, no, paymentInput);
-    if (!result.ok) return result;
+    if (!result.ok) {
+      if (no >= 2 && (result.reason === 'amount_exceeds_payoff' || result.reason === 'payment_closes_before_term')) {
+        return closeScheduleAtRow(current, no, paymentInput);
+      }
+      return result;
+    }
     last = result;
     current = { ...current, schedule: result.value.schedule };
   }
 
   return last;
+}
+
+/**
+ * Early close for `applyLoanMonthlyPaymentOverride`. `input` MUST be the in-progress plan whose
+ * rows 1..installmentNo-1 already pay the override (not the original plan). Row `installmentNo`
+ * pays exactly the remaining payoff — balance before it plus its interest, i.e. the same payoff
+ * the failed future-edit just compared against, so it is <= the override — and the schedule is
+ * truncated after it. Same final-row form as `amortizeTail` (principal = remaining balance).
+ */
+function closeScheduleAtRow(input: LoanMathPlan, installmentNo: number, paymentInput: unknown): LoanMathResult {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+  const index = plan.schedule.findIndex(row => row.no === installmentNo);
+  if (index < 1) return { ok: false, reason: 'installment_not_found' };
+  const before = replayThrough(plan, index - 1, true);
+  if (typeof before === 'string') return { ok: false, reason: before };
+  const target = plan.schedule[index];
+  const interest = round2(before.balance * monthlyRateAt(plan, target.dueMonth));
+  const payment = round2(before.balance + interest);
+  const closing: LoanScheduleRow = {
+    ...target,
+    payment,
+    principal: before.balance,
+    interest,
+    paid: false,
+    paidAt: null,
+    paidSource: null
+  };
+  const schedule = [...plan.schedule.slice(0, index), closing];
+  // Only reached after editFutureLoanInstallment accepted `paymentInput` as a positive amount.
+  const changedPayment = round2(toAmount(paymentInput as number | string));
+  return { ok: true, value: { ...withPlanProjection(plan, schedule, plan.events), changedPayment } };
 }
 
 export function editFutureLoanInstallment(

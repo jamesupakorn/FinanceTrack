@@ -6,6 +6,8 @@ import type { ReactNode } from 'react';
 import CreditCardsPage from '../../pages/credits';
 import { creditCardAPI, userSettingsAPI } from '../../src/shared/utils/frontend/apiUtils';
 import { showToast } from '../../src/shared/utils/frontend/toast';
+import { addMonths, getCardDueMonth } from '../../src/shared/utils/creditCardUtils';
+import { formatMonthKeyTH } from '../../src/shared/utils/dateUtils';
 
 jest.mock('next/router', () => ({
   useRouter: () => ({ isReady: true, pathname: '/credits', query: {}, push: jest.fn(), replace: jest.fn() })
@@ -108,4 +110,39 @@ test('AC-LPO-12/20 at page level: a submit without an override calls createPlan 
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-plain' })); });
   expect(jest.mocked(creditCardAPI.createPlan).mock.calls[0][1]).toBeUndefined();
   expect(showToast).toHaveBeenCalledWith('ข้อความจากเซิร์ฟเวอร์', 'error');
+});
+
+// spec.md §5 #1 (credits.tsx create-plan note): an override above the calculated installment closes the loan
+// early, so the note must name the last row the server actually stored, not startMonth + months - 1.
+function scheduleRows(count: number) {
+  return Array.from({ length: count }, (_, index) => (
+    { no: index + 1, dueMonth: addMonths('2027-01', index), payment: 1, principal: 1, interest: 0, paid: false }
+  ));
+}
+
+test('create-plan note uses the last stored row for an early-closed loan', async () => {
+  await openPlanForm();
+  jest.mocked(creditCardAPI.createPlan).mockResolvedValue({ plan: { id: 'ip_new', schedule: scheduleRows(7) } } as never);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-with-override' })); });
+  const first = formatMonthKeyTH(getCardDueMonth(loanCard, '2027-01'));
+  const last = formatMonthKeyTH(getCardDueMonth(loanCard, '2027-07'));
+  expect(await screen.findByText(`เพิ่มเข้ารายจ่ายเดือน ${first} – ${last} แล้ว`)).toBeInTheDocument();
+});
+
+test('create-plan note is unchanged for an unshortened schedule (and when the server returns no schedule)', async () => {
+  await openPlanForm();
+  jest.mocked(creditCardAPI.createPlan).mockResolvedValue({ plan: { id: 'ip_new', schedule: scheduleRows(12) } } as never);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-plain' })); });
+  const first = formatMonthKeyTH(getCardDueMonth(loanCard, '2027-01'));
+  const last = formatMonthKeyTH(getCardDueMonth(loanCard, '2027-12'));
+  expect(await screen.findByText(`เพิ่มเข้ารายจ่ายเดือน ${first} – ${last} แล้ว`)).toBeInTheDocument();
+});
+
+test('create-plan note falls back to startMonth + months - 1 when the response has no schedule', async () => {
+  await openPlanForm();
+  jest.mocked(creditCardAPI.createPlan).mockResolvedValue({ plan: { id: 'ip_new' } } as never);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'submit-plain' })); });
+  const first = formatMonthKeyTH(getCardDueMonth(loanCard, '2027-01'));
+  const last = formatMonthKeyTH(getCardDueMonth(loanCard, '2027-12'));
+  expect(await screen.findByText(`เพิ่มเข้ารายจ่ายเดือน ${first} – ${last} แล้ว`)).toBeInTheDocument();
 });

@@ -77,6 +77,30 @@ describe('ExpenseCalendar (Graphite tokens)', () => {
     expect(card.querySelector('svg')).not.toBeNull();
   });
 
+  it('spec §5 #3: installment label denominator is the schedule row count (early-closed loan), months otherwise', () => {
+    const rows = (count: number) => Array.from({ length: count }, (_, index) => ({ no: index + 1 }));
+    renderCalendar([
+      expense({
+        key: 'k1', source: 'installment', installmentNo: 2,
+        plan: { id: 'p1', itemName: 'บ้าน', months: 360, schedule: rows(336) },
+        card: { id: 'c1', name: 'บัตร A', color: '#22c1a4' }
+      }),
+      expense({
+        key: 'k2', source: 'installment', installmentNo: 2,
+        plan: { id: 'p2', itemName: 'โทรศัพท์', months: 3, schedule: rows(3) },
+        card: { id: 'c1', name: 'บัตร A', color: '#22c1a4' }
+      }),
+      expense({
+        key: 'k3', source: 'installment', installmentNo: 1,
+        plan: { id: 'p3', itemName: 'ทีวี', months: 10 },
+        card: { id: 'c1', name: 'บัตร A', color: '#22c1a4' }
+      })
+    ]);
+    expect(screen.getByText('บ้าน · งวด 2/336')).toBeInTheDocument();
+    expect(screen.getByText('โทรศัพท์ · งวด 2/3')).toBeInTheDocument();
+    expect(screen.getByText('ทีวี · งวด 1/10')).toBeInTheDocument();
+  });
+
   it('marks an overdue unpaid day with the warning prefix', () => {
     renderCalendar([expense({})]);
     expect(screen.getByText('10').closest('span')?.querySelector('svg')).not.toBeNull();

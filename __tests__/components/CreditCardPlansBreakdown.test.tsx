@@ -20,7 +20,7 @@ describe('groupOngoingPlansByCard', () => {
     expect(groups[0].plans.map(p => p.plan.id)).toEqual(['1']);
   });
 
-  it('picks the lowest unpaid no even when rows are out of order, using months as total', () => {
+  it('picks the lowest unpaid no even when rows are out of order, using the schedule row count as total', () => {
     const rows: Row[] = [
       { no: 5, dueMonth: '2027-03', payment: 50 },
       { no: 4, dueMonth: '2027-02', payment: 40 },
@@ -28,11 +28,26 @@ describe('groupOngoingPlansByCard', () => {
       { no: 2, dueMonth: '2026-12', payment: 20, paid: true },
       { no: 3, dueMonth: '2027-01', payment: 30, paid: true }
     ];
-    const [group] = groupOngoingPlansByCard(cards, [plan('1', 'a', 'x', 10, rows)]);
+    const [group] = groupOngoingPlansByCard(cards, [plan('1', 'a', 'x', 5, rows)]);
     const [row] = group.plans;
     expect(row.remaining).toBe(2);
-    expect(row.total).toBe(10);
+    expect(row.total).toBe(5);
     expect(row.next).toEqual({ payment: 40, dueMonth: '2027-02' });
+  });
+
+  it('spec §5 #10: an early-closed loan (schedule shorter than months) totals its row count; unshortened = months', () => {
+    const rows: Row[] = [
+      { no: 1, dueMonth: '2026-11', payment: 10, paid: true },
+      { no: 2, dueMonth: '2026-12', payment: 10 },
+      { no: 3, dueMonth: '2027-01', payment: 4 }
+    ];
+    const [group] = groupOngoingPlansByCard(cards, [plan('1', 'a', 'shortened', 12, rows), plan('2', 'a', 'control', 3, rows)]);
+    const byId = Object.fromEntries(group.plans.map(p => [p.plan.id, p]));
+    expect(byId['1'].total).toBe(3);
+    expect(byId['2'].total).toBe(3);
+    // missing schedule still falls back to months
+    const [fallback] = groupOngoingPlansByCard(cards, [plan('3', 'a', 'none', 7, undefined)]);
+    expect(fallback.plans[0].total).toBe(7);
   });
 
   it('handles missing and all-paid schedules and sorts them last', () => {
@@ -86,9 +101,10 @@ describe('groupOngoingPlansByCard', () => {
 describe('CreditCardPlansBreakdown', () => {
   const cards = [card('a', 'บัตรเอ', '4321')];
   const plans = [
+    // full 10-row schedule (rows 1..9 paid) — the "เหลือ r/total" denominator is the row count
     plan('1', 'a', 'iPhone', 10, [
-      { no: 1, dueMonth: '2026-11', payment: '833.33', paid: true },
-      { no: 2, dueMonth: '2026-12', payment: '4990' }
+      ...Array.from({ length: 9 }, (_, index) => ({ no: index + 1, dueMonth: `2026-${String(index + 1).padStart(2, '0')}`, payment: '833.33', paid: true })),
+      { no: 10, dueMonth: '2026-12', payment: '4990' }
     ])
   ];
   const render1 = (p = plans, onOpenCard = jest.fn(), onClose = jest.fn()) => {
@@ -116,7 +132,11 @@ describe('CreditCardPlansBreakdown', () => {
   it('shows missing / all-paid messages', () => {
     render1([
       plan('1', 'a', 'ก', 3, undefined),
-      plan('2', 'a', 'ข', 3, [{ no: 1, dueMonth: '2026-11', payment: 1, paid: true }])
+      plan('2', 'a', 'ข', 3, [
+        { no: 1, dueMonth: '2026-11', payment: 1, paid: true },
+        { no: 2, dueMonth: '2026-12', payment: 1, paid: true },
+        { no: 3, dueMonth: '2027-01', payment: 1, paid: true }
+      ])
     ]);
     expect(screen.getByText('ไม่มีข้อมูลตารางผ่อน')).toBeInTheDocument();
     expect(screen.getByText('ชำระครบทุกงวดแล้ว')).toBeInTheDocument();
