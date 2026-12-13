@@ -169,6 +169,30 @@ describe('correctLoanPayment', () => {
     expect(row3).toBeDefined();
     expect((row4 as { interest: number }).interest).toBeGreaterThan((row3 as { interest: number }).interest);
   });
+
+  // A loan fully paid at its contract term: a downward correction reopens a balance that has no
+  // unpaid row to land on. It must go on one extra row after the term, not be silently dropped.
+  test('a correction that reopens a fully paid full-term loan adds one row after the term', () => {
+    let current: LoanMathPlan = makePlan(6, 6);
+    for (let no = 1; no <= 6; no += 1) {
+      const row = (current.schedule as any)[no - 1];
+      const paid = recordLoanPayment(current, no, row.payment, `payment-${no}`, `2026-0${no}-05T00:00:00.000Z`);
+      if (!paid.ok) throw new Error(`expected payment ${no}`);
+      current = { ...current, ...paid.value };
+    }
+    expect(current.schedule).toHaveLength(6);
+
+    const corrected = correctLoanPayment(current, 6, -120, 'correction-1', '2026-06-06T00:00:00.000Z', 'baseline-1');
+    expect(corrected.ok).toBe(true);
+    if (!corrected.ok) return;
+    const schedule = corrected.value.schedule;
+    expect(schedule).toHaveLength(7);
+    expect(schedule.slice(0, 6).every(row => row.paid === true)).toBe(true);
+    // Remaining 120 plus one month's interest at 6%/12 = 0.60.
+    expect(schedule[6]).toMatchObject({ no: 7, dueMonth: '2026-07', paid: false, principal: 120, interest: 0.6, payment: 120.6 });
+    expect(corrected.value).not.toHaveProperty('months'); // the contract term is never rewritten
+    expect(getLoanPayoffAmount({ ...current, ...corrected.value })).toBe(120.6);
+  });
 });
 
 describe('editFutureLoanInstallment', () => {

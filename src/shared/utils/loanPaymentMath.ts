@@ -451,9 +451,12 @@ export function correctLoanPayment(
     return { ok: true, value: withPlanProjection(updatedPlan, schedule, events) };
   }
   const hasExistingTail = updatedPlan.schedule.slice(lastPaidIndex + 1).some(row => row.paid !== true);
+  // No unpaid tail: pad to the contract term; if every row up to the term is already paid, the
+  // reopened balance goes on one extra row after the term (user decision 2026-12-14) instead of
+  // being dropped. `months` itself is not changed.
   const finalNo = hasExistingTail
     ? updatedPlan.schedule.length
-    : Math.max(updatedPlan.schedule.length, updatedPlan.months);
+    : Math.max(updatedPlan.schedule.length, updatedPlan.months, lastPaidIndex + 2);
   const tail = amortizeTail(
     updatedPlan,
     makeTailSlots(updatedPlan, lastPaidIndex + 2, finalNo),
