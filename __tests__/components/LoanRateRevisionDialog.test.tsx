@@ -292,3 +292,48 @@ describe('LoanRateRevisionDialog — malformed stored schedule', () => {
     expect(reviseLoanRate).not.toHaveBeenCalled();
   });
 });
+
+// Task B / B-A — a stored (or verified legacy) custom installment X is re-applied in the preview (AC-B-13).
+describe('LoanRateRevisionDialog with a custom installment X', () => {
+  it('rate down: new payment = X, the count line says ปิดเร็วขึ้น and a final-row line is shown', () => {
+    renderDialog({ plan: fixturePlan({ monthlyPaymentOverride: 8000 }), cardType: 'home_loan' });
+    typeRate('4');
+    expect(screen.getByTestId('loan-rate-preview-payment')).toHaveTextContent(/^8,000\.00 ฿/);
+    expect(screen.getByText(/^13–\d+ \(\d+ งวด, ปิดเร็วขึ้น\)$/)).toBeInTheDocument();
+    expect(screen.queryByText(/จำนวนงวดเท่าเดิม/)).toBeNull();
+    expect(screen.getByTestId('loan-rate-preview-final')).toBeInTheDocument();
+    expect(screen.getByTestId('loan-rate-preview-final')).not.toHaveClass('text-warn');
+    expect(confirmButton()).toBeEnabled();
+
+    const preview = computeLoanRateRevisionPreview(fixturePlan(), '2027-12', 4, 8000);
+    expect(preview).toMatchObject({ ok: true, newPayment: 8000, overrideApplied: true, closesEarly: true });
+  });
+
+  it('rate up beyond X capacity: same row count and a balloon final row with the >1.5x warning', () => {
+    renderDialog({ plan: fixturePlan({ monthlyPaymentOverride: 8000 }), cardType: 'home_loan' });
+    typeRate('9');
+    expect(screen.getByText('13–240 (228 งวด, จำนวนงวดเท่าเดิม)')).toBeInTheDocument();
+    expect(screen.getByTestId('loan-rate-preview-final')).toHaveClass('text-warn');
+  });
+
+  it('X <= the new interest: explains the problem and disables confirm', () => {
+    renderDialog({ plan: fixturePlan({ monthlyPaymentOverride: 7200 }), cardType: 'home_loan' });
+    typeRate('100');
+    expect(screen.getByText('ค่างวดที่กำหนดเอง 7,200.00 บาท ไม่พอจ่ายดอกเบี้ยตามอัตราใหม่ — เปลี่ยนค่างวดก่อน')).toBeInTheDocument();
+    expect(confirmButton()).toBeDisabled();
+  });
+
+  it('maps the route 409 payment override below interest to readable text', async () => {
+    reviseLoanRate.mockRejectedValue(new Error('payment override below interest'));
+    renderDialog();
+    typeRate('7');
+    await act(async () => { fireEvent.click(confirmButton()); });
+    expect(screen.getByRole('alert')).toHaveTextContent('ค่างวดที่กำหนดเองไม่พอจ่ายดอกเบี้ยตามอัตราใหม่ — เปลี่ยนค่างวดก่อน');
+  });
+
+  it('a null override keeps the preview object byte-identical to the no-X output', () => {
+    const plain = computeLoanRateRevisionPreview(fixturePlan(), '2027-12', 7);
+    expect(computeLoanRateRevisionPreview(fixturePlan(), '2027-12', 7, null)).toEqual(plain);
+    expect(Object.keys(plain)).toEqual(['ok', 'fromInstallmentNo', 'lastInstallmentNo', 'tailCount', 'newPayment', 'delta', 'totalInterest']);
+  });
+});

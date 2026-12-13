@@ -619,6 +619,21 @@ export const creditCardAPI = {
 		headers: JSON_HEADERS,
 		body: withUserPayload({ action: 'future_edit', planId, installmentNo, payment })
 	}),
+	// ค่างวดกำหนดเอง (BR-CC-044): ส่งเฉพาะ X — server คำนวณงวดที่ค้างใหม่เองทั้งหมด · payment = null คือ preview การล้างค่า
+	previewLoanPaymentOverride: async (planId: string, payment: number | string | null): Promise<any> => jsonFetch(buildUrl(
+		CREDIT_CARD_LOAN_ADJUSTMENTS_URL,
+		payment === null ? { planId, overrideClear: 1 } : { planId, overridePayment: payment }
+	)),
+	setLoanPaymentOverride: async (planId: string, payment: number | string): Promise<any> => jsonFetch(CREDIT_CARD_LOAN_ADJUSTMENTS_URL, {
+		method: 'POST',
+		headers: JSON_HEADERS,
+		body: withUserPayload({ action: 'override_set', planId, payment })
+	}),
+	clearLoanPaymentOverride: async (planId: string): Promise<any> => jsonFetch(CREDIT_CARD_LOAN_ADJUSTMENTS_URL, {
+		method: 'POST',
+		headers: JSON_HEADERS,
+		body: withUserPayload({ action: 'override_clear', planId })
+	}),
 	// ยอดใช้จ่ายหมุนเวียนคำนวณจากรายการไม่ผ่อนฝั่ง server เท่านั้น
 	getRevolving: async (filters: Record<string, string | number | undefined | null> = {}): Promise<any> => jsonFetch(buildUrl(CREDIT_CARD_REVOLVING_URL, filters)),
 	listSpendItems: async (month: string, cardId?: string): Promise<CreditSpendItemsResponse> => jsonFetch(buildUrl(CREDIT_CARD_SPEND_ITEMS_URL, { month, cardId })),

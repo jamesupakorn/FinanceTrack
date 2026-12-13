@@ -153,6 +153,11 @@ export type PlanLike = {
   cardId?: string;
   status?: string;
   schedule?: PlanScheduleRowLike[];
+  /**
+   * สินเชื่อ: ค่างวดที่ผู้ใช้กำหนดเอง (BR-CC-044 / ADR-038) — user input ที่เก็บไว้ ไม่ใช่ค่าที่ derive
+   * อ่านผ่าน readPlanMonthlyPaymentOverride (loanPaymentOverride.ts) เท่านั้น ค่าเสีย/ไม่มี = ไม่มี override
+   */
+  monthlyPaymentOverride?: number;
   [key: string]: unknown;
 };
 

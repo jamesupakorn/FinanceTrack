@@ -28,6 +28,7 @@ import InstallmentPlanForm, {
 } from '../src/frontend/components/InstallmentPlanForm';
 import { BackdatedPaidFailureDialog } from '../src/frontend/components/BackdatedInstallmentsDialog';
 import LoanRateRevisionDialog, { type LoanRateRevisionSaved } from '../src/frontend/components/LoanRateRevisionDialog';
+import LoanPaymentOverrideDialog, { type LoanPaymentOverrideSaved } from '../src/frontend/components/LoanPaymentOverrideDialog';
 import LoanInstallmentActionDialog, {
   type LoanInstallmentAction,
   type LoanInstallmentActionRow
@@ -258,6 +259,7 @@ export default function CreditCardsPage() {
   const [lockedCardId, setLockedCardId] = useState<string | null>(null);
   const [rateRevisionOpen, setRateRevisionOpen] = useState(false);
   const [revisingPlan, setRevisingPlan] = useState<CreditPlanRecord | null>(null);
+  const [overridePlan, setOverridePlan] = useState<CreditPlanRecord | null>(null);
   const [loanAction, setLoanAction] = useState<LoanActionState | null>(null);
   // P0-1: ระหว่างตั้งค่าสินเชื่อ ขั้น 2 → ย้อนไปแก้ข้อมูลบัตร (ขั้น 1) แล้วกลับมาขั้น 2 ของบัตรเดิม
   const [planStepBackCardId, setPlanStepBackCardId] = useState<string | null>(null);
@@ -659,6 +661,26 @@ export default function CreditCardsPage() {
     document.querySelector<HTMLElement>('[data-loan-rate-revise-trigger]')?.focus();
   };
 
+  // ------------------------------------------------------- loan custom installment (BR-CC-044)
+
+  const handleOpenPaymentOverride = (plan: CreditPlanRecord) => {
+    setOverridePlan(plan);
+  };
+
+  const handleClosePaymentOverride = () => {
+    setOverridePlan(null);
+  };
+
+  /** ตารางใหม่มาจาก server เท่านั้น — refetch แล้วคืน focus ให้ปุ่มเปิด (เหมือน handleRateRevised) */
+  const handlePaymentOverrideSaved = async ({ cleared, payment }: LoanPaymentOverrideSaved): Promise<void> => {
+    handleClosePaymentOverride();
+    showToast(cleared || payment === null
+      ? 'กลับไปใช้ค่างวดที่ระบบคำนวณแล้ว'
+      : `บันทึกค่างวดแล้ว · ${formatCurrency(payment)} ฿ ต่องวด`);
+    await loadData({ silent: true });
+    document.querySelector<HTMLElement>('[data-loan-override-trigger]')?.focus();
+  };
+
   const handleOpenLoanAction = (
     planId: string,
     installment: LoanInstallmentActionRow,
@@ -934,6 +956,7 @@ export default function CreditCardsPage() {
             onRenamePlan={handleOpenEditPlan}
             onEditPlan={handleOpenEditPlan}
             onReviseRate={handleOpenReviseRate}
+            onEditPaymentOverride={handleOpenPaymentOverride}
             onCancelPlan={handleCancelPlan}
             onDeletePlan={handleDeletePlan}
             onToggleInstallment={handleToggleInstallment}
@@ -1035,8 +1058,18 @@ export default function CreditCardsPage() {
           open={rateRevisionOpen}
           plan={revisingPlan}
           cardName={cards.find(card => card.id === revisingPlan?.cardId)?.name}
+          cardType={cards.find(card => card.id === revisingPlan?.cardId)?.cardType}
           onClose={handleCloseReviseRate}
           onSaved={handleRateRevised}
+        />
+
+        <LoanPaymentOverrideDialog
+          open={Boolean(overridePlan)}
+          plan={overridePlan}
+          cardName={cards.find(card => card.id === overridePlan?.cardId)?.name}
+          cardType={cards.find(card => card.id === overridePlan?.cardId)?.cardType}
+          onClose={handleClosePaymentOverride}
+          onSaved={handlePaymentOverrideSaved}
         />
 
         <LoanInstallmentActionDialog

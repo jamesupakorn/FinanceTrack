@@ -42,6 +42,8 @@ import CreditSpendItems from './CreditSpendItems';
 import RowActionMenu, { type RowActionMenuItem } from './RowActionMenu';
 import BankIssuerMark from './BankIssuerMark';
 import LoanRateHistory, { type LoanRateRevisionRecord } from './LoanRateHistory';
+import { resolveLoanPaymentOverride } from '../../shared/utils/loanPaymentOverride';
+import type { PlanLike } from '../../shared/utils/creditCardRevolving';
 import { ADD_BAR_HEIGHT_PX } from './addBarLayout';
 import {
   PAID_PILL_CLASS,
@@ -142,6 +144,8 @@ interface CreditCardDetailProps {
   onDeletePlan?: PlanAction;
   /** สินเชื่อเท่านั้น: เปิด dialog ปรับอัตราดอกเบี้ยของตารางผ่อนนี้ — หน้าเป็นเจ้าของ state ของ dialog */
   onReviseRate?: PlanAction;
+  /** สินเชื่อเท่านั้น: เปิด dialog ตั้ง/เปลี่ยน/ล้างค่างวดที่กำหนดเอง (BR-CC-044) — หน้าเป็นเจ้าของ state ของ dialog */
+  onEditPaymentOverride?: PlanAction;
   onToggleInstallment?: InstallmentAction;
   onLoanAction?: LoanActionHandler;
   onConfirmMinimum?: ConfirmMinimumHandler;
@@ -485,6 +489,7 @@ export default function CreditCardDetail({
   onCancelPlan,
   onDeletePlan,
   onReviseRate,
+  onEditPaymentOverride,
   onToggleInstallment,
   onLoanAction,
   onConfirmMinimum,
@@ -569,6 +574,14 @@ export default function CreditCardDetail({
     return [...plans].sort((a, b) => rank(a) - rank(b) || String(a.createdAt).localeCompare(String(b.createdAt)));
   }, [plans]);
   const ongoingPlans = orderedPlans.filter(plan => plan.status === PLAN_STATUS.ONGOING);
+  // ค่างวดกำหนดเองของสินเชื่อ (BR-CC-044): field ที่เก็บไว้ก่อน ไม่มีจึงอนุมานแบบ verified เหมือน server
+  // memo ไว้เพราะการอนุมานเป็น O(rows²) — ต้องอยู่ก่อน early return ด้านล่าง (Rules of Hooks)
+  const loanOverridePlan = isLoanCardType(card?.cardType) ? (ongoingPlans[0] ?? orderedPlans[0] ?? null) : null;
+  const loanOverrideAmount = useMemo(
+    () => (loanOverridePlan ? resolveLoanPaymentOverride(loanOverridePlan as unknown as PlanLike, card?.cardType)?.amount ?? null : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loanOverridePlan, card?.cardType]
+  );
   const settledPlans = orderedPlans.filter(plan => plan.status !== PLAN_STATUS.ONGOING);
   const [settledOpen, setSettledOpen] = useState(false);
 
@@ -675,6 +688,15 @@ export default function CreditCardDetail({
   const reviseRateDisabledReason = !loanPlan || loanPlan.status === PLAN_STATUS.ONGOING
     ? undefined
     : loanPlan.status === PLAN_STATUS.CANCELLED ? 'ยกเลิกแล้ว' : 'สินเชื่อนี้ปิดแล้ว';
+  // ตั้ง/เปลี่ยนค่างวดเองได้เมื่อกำลังผ่อนและเหลืออย่างน้อย 2 งวด (งวดสุดท้ายงวดเดียวต้องเป็นยอดปิดอยู่แล้ว)
+  const loanUnpaidCount = loanPlan && Array.isArray(loanPlan.schedule)
+    ? loanPlan.schedule.filter(row => row?.paid !== true).length
+    : 0;
+  const overrideDisabledReason = !loanPlan
+    ? undefined
+    : loanPlan.status !== PLAN_STATUS.ONGOING
+      ? 'สินเชื่อนี้ไม่ได้อยู่ระหว่างผ่อนแล้ว'
+      : loanUnpaidCount < 2 ? 'เหลืองวดสุดท้ายงวดเดียว' : undefined;
   const creditLimit = Number(card.creditLimit) || 0;
   const utilisation = creditLimit > 0
     ? Math.min(100, round2((Number(card.remainingPrincipal) || 0) / creditLimit * 100))
@@ -950,6 +972,31 @@ export default function CreditCardDetail({
                 </div>
               </div>
               <LoanRateHistory revisions={loanPlan.rateRevisions} currentRate={Number(loanPlan.annualRate) || 0} />
+              <div className="flex flex-wrap items-start justify-between gap-space-2 border-t border-border-subtle pt-space-3" data-testid="loan-override-block">
+                <div className="flex min-w-0 flex-col gap-space-1">
+                  <h4 id="loan-override-block-title" className="m-0 text-sm font-semibold text-primary">ค่างวดที่กำหนดเอง</h4>
+                  <span className={`text-sm ${loanOverrideAmount !== null ? 'font-[family-name:var(--font-numeric)] tabular-nums text-primary' : 'text-secondary'}`} data-testid="loan-override-value">
+                    {loanOverrideAmount !== null ? `${formatCurrency(loanOverrideAmount)} บาท` : 'ใช้ค่างวดที่ระบบคำนวณ'}
+                  </span>
+                </div>
+                <div className="flex flex-col items-end gap-space-1">
+                  <button
+                    type="button"
+                    data-loan-override-trigger
+                    className={`${BTN_GHOST} ${overrideDisabledReason ? 'cursor-not-allowed opacity-70' : ''}`}
+                    aria-disabled={overrideDisabledReason ? 'true' : undefined}
+                    aria-describedby={overrideDisabledReason ? 'loan-override-reason' : undefined}
+                    onClick={() => {
+                      if (!overrideDisabledReason) onEditPaymentOverride?.(loanPlan);
+                    }}
+                  >
+                    {loanOverrideAmount !== null ? 'เปลี่ยนค่างวด' : 'ตั้งค่างวดเอง'}
+                  </button>
+                  {overrideDisabledReason && (
+                    <span id="loan-override-reason" className="text-xs text-tertiary">{overrideDisabledReason}</span>
+                  )}
+                </div>
+              </div>
             </section>
           )}
 

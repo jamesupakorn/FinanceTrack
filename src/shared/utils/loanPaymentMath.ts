@@ -473,22 +473,51 @@ export function correctLoanPayment(
  * (amount above / equal to the row-1 payoff) are still rejected. No new amortization math is
  * introduced: the closing row is the same "remaining balance + its interest" final row that
  * `amortizeTail` and `recordLoanPayment` already produce (ADR-038 §1).
+ * Defined as `reapplyLoanMonthlyPaymentOverride(input, 1, X, 'user_set')`; output unchanged.
  */
 export function applyLoanMonthlyPaymentOverride(
   input: LoanMathPlan,
   paymentInput: unknown
 ): LoanMathResult {
+  return reapplyLoanMonthlyPaymentOverride(input, 1, paymentInput, 'user_set');
+}
+
+/**
+ * `'user_set'`: the user just entered X, so the first re-applied row keeps the row-1 rejections
+ * (`amount_exceeds_payoff` / `payment_closes_before_term`). `'preserve'`: a stored X re-applied by a
+ * later loan action, so the first re-applied row may close the loan (BR-CC-044 persisted override).
+ */
+export type LoanOverrideReapplyMode = 'user_set' | 'preserve';
+
+/**
+ * Drives rows fromNo..N-1 to X with `editFutureLoanInstallment`; row N trues up, or
+ * `closeScheduleAtRow` ends the schedule at the first row whose payoff <= X. Rows < fromNo are
+ * untouched (they may be paid). No new amortization formula (ADR-038 §1).
+ */
+export function reapplyLoanMonthlyPaymentOverride(
+  input: LoanMathPlan,
+  fromNo: number,
+  paymentInput: unknown,
+  mode: LoanOverrideReapplyMode
+): LoanMathResult {
   const plan = normalisePlan(input);
   if (typeof plan === 'string') return { ok: false, reason: plan };
 
   const totalRows = plan.schedule.length;
+  // `totalRows > 0` keeps the empty-schedule result (ok, empty projection) identical to the pre-Task-B helper
+  if (!Number.isInteger(fromNo) || fromNo < 1 || (totalRows > 0 && fromNo > totalRows)) {
+    return { ok: false, reason: 'installment_not_found' };
+  }
+  // `current` is always the RAW plan spread with the in-progress schedule — never a NormalizedPlan,
+  // whose `revisions`/`events` keys would make the next normalise drop rate history and payment events.
   let current: LoanMathPlan = input;
   let last: LoanMathResult = { ok: true, value: withPlanProjection(plan, plan.schedule, plan.events) };
 
-  for (let no = 1; no <= totalRows - 1; no += 1) {
+  for (let no = fromNo; no <= totalRows - 1; no += 1) {
     const result = editFutureLoanInstallment(current, no, paymentInput);
     if (!result.ok) {
-      if (no >= 2 && (result.reason === 'amount_exceeds_payoff' || result.reason === 'payment_closes_before_term')) {
+      if ((no > fromNo || mode === 'preserve')
+        && (result.reason === 'amount_exceeds_payoff' || result.reason === 'payment_closes_before_term')) {
         return closeScheduleAtRow(current, no, paymentInput);
       }
       return result;
@@ -501,8 +530,32 @@ export function applyLoanMonthlyPaymentOverride(
 }
 
 /**
- * Early close for `applyLoanMonthlyPaymentOverride`. `input` MUST be the in-progress plan whose
- * rows 1..installmentNo-1 already pay the override (not the original plan). Row `installmentNo`
+ * Level re-amortization of rows fromNo..toNo from the replayed balance — the same
+ * `replayThrough` + `makeTailSlots` + `amortizeTail` composition `correctLoanPayment` uses.
+ * Rows < fromNo must all be paid ('installment_not_paid') and rows >= fromNo unpaid
+ * ('paid_after_target'). Rows < fromNo are returned exactly as stored; `toNo < N` is rejected so
+ * existing rows are never dropped; the result carries no `changedPayment`.
+ */
+export function relevelLoanTail(input: LoanMathPlan, fromNo: number, toNo: number): LoanMathResult {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+  const totalRows = plan.schedule.length;
+  if (!Number.isInteger(fromNo) || !Number.isInteger(toNo) || fromNo < 1 || fromNo > totalRows
+    || toNo < totalRows || toNo < fromNo) {
+    return { ok: false, reason: 'installment_not_found' };
+  }
+  const prefix = plan.schedule.slice(0, fromNo - 1);
+  if (prefix.some(row => row.paid !== true)) return { ok: false, reason: 'installment_not_paid' };
+  if (plan.schedule.slice(fromNo - 1).some(row => row.paid === true)) return { ok: false, reason: 'paid_after_target' };
+  const replayed = replayThrough(plan, fromNo - 2, false);
+  if (typeof replayed === 'string') return { ok: false, reason: replayed };
+  const tail = amortizeTail(plan, makeTailSlots(plan, fromNo, toNo), replayed.balance);
+  return { ok: true, value: withPlanProjection(plan, [...prefix, ...tail], plan.events) };
+}
+
+/**
+ * Early close for `reapplyLoanMonthlyPaymentOverride`. `input` MUST be the in-progress plan whose
+ * rows fromNo..installmentNo-1 already pay the override (not the original plan). Row `installmentNo`
  * pays exactly the remaining payoff — balance before it plus its interest, i.e. the same payoff
  * the failed future-edit just compared against, so it is <= the override — and the schedule is
  * truncated after it. Same final-row form as `amortizeTail` (principal = remaining balance).
@@ -511,7 +564,8 @@ function closeScheduleAtRow(input: LoanMathPlan, installmentNo: number, paymentI
   const plan = normalisePlan(input);
   if (typeof plan === 'string') return { ok: false, reason: plan };
   const index = plan.schedule.findIndex(row => row.no === installmentNo);
-  if (index < 1) return { ok: false, reason: 'installment_not_found' };
+  // index 0 is legal: preserve mode may close at the first re-applied row, including row 1
+  if (index < 0) return { ok: false, reason: 'installment_not_found' };
   const before = replayThrough(plan, index - 1, true);
   if (typeof before === 'string') return { ok: false, reason: before };
   const target = plan.schedule[index];
