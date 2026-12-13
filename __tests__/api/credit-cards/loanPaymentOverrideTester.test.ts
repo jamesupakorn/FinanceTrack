@@ -181,7 +181,7 @@ describe.each<Mode>(['json', 'mongo'])('plans API — monthlyPaymentOverride tes
     // Only the four fields are overwritten; helper-only outputs are never persisted
     expect(stored).not.toHaveProperty('payoffAmount');
     expect(stored).not.toHaveProperty('changedPayment');
-    expect(stored).not.toHaveProperty('monthlyPaymentOverride');
+    expect(stored.monthlyPaymentOverride).toBe(10000); // Task B: the validated X is persisted as a user input
     expect(stored.loanPaymentEvents).toEqual([]);
 
     // R-5: server result equals the client preview computation for the same inputs
@@ -318,6 +318,7 @@ describe.each<Mode>(['json', 'mongo'])('plans API — monthlyPaymentOverride tes
     expect(stored.schedule).toHaveLength(1);
     expect(stored.schedule[0].payment).toBe(120000);
     expect(stored.monthlyPayment).toBe(120000);
+    expect(stored).not.toHaveProperty('monthlyPaymentOverride'); // E-15: a one-row plan never stores the unvalidated value
   });
 
   // --- early close: X above the calculated installment (spec.md §1/§3, AC-EC-1/2/5/9) -------------
@@ -334,7 +335,7 @@ describe.each<Mode>(['json', 'mongo'])('plans API — monthlyPaymentOverride tes
     expect(round2(schedule.reduce((s, row) => s + row.principal, 0))).toBe(120000);
     expect(stored.totalPayable).toBe(round2(schedule.reduce((s, row) => s + row.payment, 0)));
     expect(stored).not.toHaveProperty('changedPayment');
-    expect(stored).not.toHaveProperty('monthlyPaymentOverride');
+    expect(stored.monthlyPaymentOverride).toBe(EARLY_X); // Task B: persisted user input
     const preview = clientPreview(INPUT, EARLY_X);
     if (!preview.ok) throw new Error(preview.reason);
     expect(schedule.map(r => [r.no, r.dueMonth, r.payment, r.principal, r.interest]))
@@ -370,6 +371,7 @@ describe.each<Mode>(['json', 'mongo'])('plans API — monthlyPaymentOverride tes
     expect((await call('PUT', { planId, patch: { ...INPUT } })).status).toBe(200);
     const restored = (await readDoc()).plans[0];
     expect(restored.schedule).toHaveLength(12);
+    expect(restored).not.toHaveProperty('monthlyPaymentOverride'); // financial PUT without X removes the field
     expect(restored.monthlyPayment).toBe(buildSchedule({ ...INPUT, calcMethod: 'effective' }).monthlyPayment);
   });
 

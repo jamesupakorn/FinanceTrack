@@ -16,3 +16,17 @@ describe('getLoanActionErrorMessage', () => {
     expect(message).not.toBe('ยอดนี้ทำให้ปิดสินเชื่อก่อนเดือนสิ้นสุดเดิม กรุณาใช้รายการชำระเพื่อปิดแทน');
   });
 });
+
+// Task B: the custom-installment dialog uses the 'override' kind
+describe("getLoanActionErrorMessage — 'override' kind", () => {
+  test('maps override not set and keeps the shared reason texts', () => {
+    expect(getLoanActionErrorMessage({ code: 'override not set' }, 'override')).toBe('สินเชื่อนี้ใช้ค่างวดที่ระบบคำนวณอยู่แล้ว');
+    expect(getLoanActionErrorMessage({ code: 'last_installment_must_payoff' }, 'override')).toBe('งวดสุดท้ายต้องชำระยอดคงเหลือทั้งหมด');
+  });
+
+  test('falls back to บันทึกค่างวดไม่สำเร็จ; other kinds keep their fallbacks', () => {
+    expect(getLoanActionErrorMessage(null, 'override')).toBe('บันทึกค่างวดไม่สำเร็จ');
+    expect(getLoanActionErrorMessage(null, 'future_edit')).toBe('บันทึกการแก้ไขไม่สำเร็จ');
+    expect(getLoanActionErrorMessage(null, 'payment')).toBe('บันทึกการชำระไม่สำเร็จ');
+  });
+});

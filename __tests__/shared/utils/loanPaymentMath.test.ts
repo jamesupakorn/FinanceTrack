@@ -5,7 +5,9 @@ import {
   correctLoanPayment,
   editFutureLoanInstallment,
   getLoanPayoffAmount,
+  reapplyLoanMonthlyPaymentOverride,
   recordLoanPayment,
+  relevelLoanTail,
   type LoanMathPlan
 } from '../../../src/shared/utils/loanPaymentMath';
 
@@ -273,3 +275,117 @@ describe('applyLoanMonthlyPaymentOverride', () => {
 function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
+
+// Task B (persisted custom installment): the re-apply primitive and the level re-amortization helper.
+function payRows(plan: LoanMathPlan, count: number): LoanMathPlan {
+  let current = plan;
+  for (let no = 1; no <= count; no += 1) {
+    const row = (current.schedule as Array<{ payment: number }>)[no - 1];
+    const paid = recordLoanPayment(current, no, row.payment, `pay-${no}`, `2026-0${no}-05T00:00:00.000Z`);
+    if (!paid.ok) throw new Error(paid.reason);
+    current = { ...current, schedule: paid.value.schedule, loanPaymentEvents: paid.value.loanPaymentEvents };
+  }
+  return current;
+}
+
+describe('reapplyLoanMonthlyPaymentOverride', () => {
+  test('user_set at the first row rejects X >= payoff; preserve closes the schedule at that row', () => {
+    const plan = makePlan(6, 6);
+    expect(reapplyLoanMonthlyPaymentOverride(plan, 1, 5000, 'user_set')).toEqual({ ok: false, reason: 'amount_exceeds_payoff' });
+    const closed = reapplyLoanMonthlyPaymentOverride(plan, 1, 5000, 'preserve');
+    expect(closed.ok).toBe(true);
+    if (!closed.ok) return;
+    // closeScheduleAtRow at row 1 (guard is now index < 0): row 1 pays the payoff and the schedule ends there
+    expect(closed.value.schedule).toHaveLength(1);
+    expect(closed.value.schedule[0]).toMatchObject({ no: 1, principal: 1200, interest: 6, payment: 1206 });
+    expect(closed.value.changedPayment).toBe(5000);
+  });
+
+  test('user_set from row 1 is exactly applyLoanMonthlyPaymentOverride', () => {
+    const plan = makePlan(12, 6);
+    expect(reapplyLoanMonthlyPaymentOverride(plan, 1, 150, 'user_set')).toEqual(applyLoanMonthlyPaymentOverride(plan, 150));
+    expect(reapplyLoanMonthlyPaymentOverride(plan, 1, 300, 'user_set')).toEqual(applyLoanMonthlyPaymentOverride(plan, 300));
+  });
+
+  test('fromNo with a paid prefix leaves the paid rows byte-identical and drives the tail to X', () => {
+    const paid = payRows(makePlan(12, 6), 3);
+    const result = reapplyLoanMonthlyPaymentOverride(paid, 4, 120, 'preserve');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.schedule.slice(0, 3)).toEqual((paid.schedule as unknown[]).slice(0, 3));
+    result.value.schedule.slice(3, -1).forEach(row => expect(row.payment).toBe(120));
+    expect(round2(result.value.schedule.reduce((sum, row) => sum + row.principal, 0))).toBe(1200);
+  });
+
+  test('fromNo === N is a no-op that returns the existing projection', () => {
+    const plan = makePlan(6, 6);
+    const result = reapplyLoanMonthlyPaymentOverride(plan, 6, 300, 'preserve');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.schedule).toEqual(plan.schedule);
+    expect(result.value).not.toHaveProperty('changedPayment');
+  });
+
+  test('rejects fromNo outside 1..N with installment_not_found', () => {
+    const plan = makePlan(6, 6);
+    expect(reapplyLoanMonthlyPaymentOverride(plan, 0, 300, 'preserve')).toEqual({ ok: false, reason: 'installment_not_found' });
+    expect(reapplyLoanMonthlyPaymentOverride(plan, 7, 300, 'preserve')).toEqual({ ok: false, reason: 'installment_not_found' });
+    expect(reapplyLoanMonthlyPaymentOverride(plan, 1.5, 300, 'preserve')).toEqual({ ok: false, reason: 'installment_not_found' });
+  });
+
+  test('AR-5: an empty schedule with fromNo = 1 keeps the pre-Task-B result (ok, empty projection)', () => {
+    const plan = { ...makePlan(6, 6), schedule: [] };
+    const result = reapplyLoanMonthlyPaymentOverride(plan, 1, 300, 'user_set');
+    expect(result).toEqual(applyLoanMonthlyPaymentOverride(plan, 300));
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.schedule).toEqual([]);
+  });
+
+  test('AR-6: rateRevisions and loanPaymentEvents survive the loop (interest follows the revision, events kept)', () => {
+    const paid = payRows(makePlan(12, 6), 2);
+    const revised: LoanMathPlan = { ...paid, annualRate: 24, rateRevisions: [{ effectiveMonth: '2026-06', previousRate: 6, newRate: 24 }] };
+    const result = reapplyLoanMonthlyPaymentOverride(revised, 3, 100, 'preserve');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.loanPaymentEvents).toEqual(paid.loanPaymentEvents);
+    // independent hand loop over the revised rates
+    let balance = 1200;
+    const rows = result.value.schedule;
+    rows.forEach((row, index) => {
+      const rate = (row.dueMonth >= '2026-06' ? 24 : 6) / 1200;
+      const interest = round2(balance * rate);
+      expect(row.interest).toBe(interest);
+      balance = Math.max(0, round2(balance + interest - row.payment));
+      if (index === rows.length - 1) expect(balance).toBe(0);
+    });
+    rows.slice(2, -1).forEach(row => expect(row.payment).toBe(100));
+  });
+});
+
+describe('relevelLoanTail', () => {
+  test('validation: toNo < N, fromNo out of range, unpaid prefix and paid tail', () => {
+    const plan = makePlan(6, 6);
+    expect(relevelLoanTail(plan, 1, 5)).toEqual({ ok: false, reason: 'installment_not_found' });
+    expect(relevelLoanTail(plan, 0, 6)).toEqual({ ok: false, reason: 'installment_not_found' });
+    expect(relevelLoanTail(plan, 7, 8)).toEqual({ ok: false, reason: 'installment_not_found' });
+    expect(relevelLoanTail(plan, 2, 6)).toEqual({ ok: false, reason: 'installment_not_paid' });
+    const paid = payRows(plan, 2);
+    expect(relevelLoanTail(paid, 2, 6)).toEqual({ ok: false, reason: 'paid_after_target' });
+  });
+
+  test('keeps stored paid rows byte-identical, levels the tail up to toNo and adds no changedPayment', () => {
+    const paid = payRows(makePlan(6, 6), 2);
+    const result = relevelLoanTail(paid, 3, 10);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.schedule.slice(0, 2)).toEqual((paid.schedule as unknown[]).slice(0, 2));
+    expect(result.value.schedule).toHaveLength(10);
+    expect(result.value.schedule.map(row => row.no)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(result.value.schedule[9].dueMonth).toBe('2026-10');
+    expect(result.value).not.toHaveProperty('changedPayment');
+    expect(result.value.loanPaymentEvents).toEqual(paid.loanPaymentEvents);
+    expect(round2(result.value.schedule.reduce((sum, row) => sum + row.principal, 0))).toBe(1200);
+    const tail = result.value.schedule.slice(2, -1).map(row => row.payment);
+    expect(Math.max(...tail) - Math.min(...tail)).toBeLessThanOrEqual(0.01);
+  });
+});

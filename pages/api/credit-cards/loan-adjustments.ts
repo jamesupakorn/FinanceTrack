@@ -5,21 +5,33 @@ import { assertUserId } from '../../../src/shared/utils/backend/userRequest';
 import { updateUserCreditData, getUserCreditData, type CreditPlan } from '../../../src/shared/utils/backend/creditCardStore';
 import { validateApiRequest } from '../../../src/shared/utils/backend/apiRequestValidation';
 import { rethrowIfTransientTransactionError } from '../../../src/shared/utils/backend/mongoTransactionErrors';
-import { isLoanCardType, resolvePlanStatus, PLAN_STATUS, summarisePlan } from '../../../src/shared/utils/creditCardUtils';
+import { isLoanCardType, resolvePlanStatus, PLAN_STATUS, summarisePlan, round2, toAmount } from '../../../src/shared/utils/creditCardUtils';
 import { loanMathFailureStatus } from '../../../src/shared/utils/backend/loanMathFailureStatus';
 import {
-  correctLoanPayment,
-  editFutureLoanInstallment,
   getLoanPayoffAmount,
   recordLoanPayment,
   type LoanMathPlan,
   type LoanMathResult
 } from '../../../src/shared/utils/loanPaymentMath';
+import {
+  clearLoanPaymentOverride,
+  correctLoanPaymentWithOverride,
+  editFutureLoanInstallmentWithOverride,
+  resolveLoanPaymentOverride,
+  setLoanPaymentOverride
+} from '../../../src/shared/utils/loanPaymentOverride';
 
-type Action = 'payment' | 'correction' | 'future_edit';
+type Action = 'payment' | 'correction' | 'future_edit' | 'override_set' | 'override_clear';
+
+const OVERRIDE_NOT_SET = 'override not set';
 
 function isAction(value: unknown): value is Action {
-  return value === 'payment' || value === 'correction' || value === 'future_edit';
+  return value === 'payment' || value === 'correction' || value === 'future_edit'
+    || value === 'override_set' || value === 'override_clear';
+}
+
+function isOverrideAction(action: Action): action is 'override_set' | 'override_clear' {
+  return action === 'override_set' || action === 'override_clear';
 }
 
 function sendMathFailure(res: NextApiResponse, result: Extract<LoanMathResult, { ok: false }>) {
@@ -30,13 +42,29 @@ async function handlePreview(req: NextApiRequest, res: NextApiResponse, userId: 
   const planId = typeof req.query.planId === 'string' ? req.query.planId.trim() : '';
   const installmentInput = req.query.installmentNo;
   const payment = req.query.payment;
+  const overridePayment = req.query.overridePayment;
+  const overrideClear = req.query.overrideClear;
   if (!planId) return res.status(400).json({ error: 'planId is required' });
+  // read-only: never updateUserCreditData, never materialises an inferred override
   const data = await getUserCreditData(userId);
   const plan = data.plans.find(item => item?.id === planId);
   if (!plan) return res.status(404).json({ error: 'plan not found' });
   const card = data.cards.find(item => item?.id === plan.cardId);
   if (!card || !isLoanCardType(card.cardType)) return res.status(409).json({ error: 'loan plan required' });
   if (plan.status === PLAN_STATUS.CANCELLED) return res.status(409).json({ error: 'plan is cancelled' });
+
+  // override preview modes are dispatched before the payoff-summary branch, which would otherwise swallow them
+  if (overrideClear !== undefined) {
+    if (!resolveLoanPaymentOverride(plan, card.cardType)) return res.status(409).json({ error: OVERRIDE_NOT_SET });
+    const result = clearLoanPaymentOverride(plan as LoanMathPlan);
+    if (!result.ok) return sendMathFailure(res, result);
+    return res.status(200).json({ preview: result.value });
+  }
+  if (overridePayment !== undefined) {
+    const result = setLoanPaymentOverride(plan as LoanMathPlan, typeof overridePayment === 'string' ? overridePayment : undefined);
+    if (!result.ok) return sendMathFailure(res, result);
+    return res.status(200).json({ preview: result.value });
+  }
 
   if (installmentInput === undefined && payment === undefined) {
     return res.status(200).json({
@@ -48,7 +76,8 @@ async function handlePreview(req: NextApiRequest, res: NextApiResponse, userId: 
   if (!Number.isInteger(installmentNo) || typeof payment !== 'string') {
     return res.status(400).json({ error: 'installmentNo and payment are required' });
   }
-  const result = editFutureLoanInstallment(plan as LoanMathPlan, installmentNo, payment);
+  const override = resolveLoanPaymentOverride(plan, card.cardType)?.amount ?? null;
+  const result = editFutureLoanInstallmentWithOverride(plan as LoanMathPlan, installmentNo, payment, override);
   if (!result.ok) return sendMathFailure(res, result);
   return res.status(200).json({ preview: result.value });
 }
@@ -57,7 +86,8 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
   const action = req.body?.action;
   const planId = typeof req.body?.planId === 'string' ? req.body.planId.trim() : '';
   const installmentNo = Number(req.body?.installmentNo);
-  if (!isAction(action) || !planId || !Number.isInteger(installmentNo)) {
+  // installmentNo is required only for the three per-installment actions
+  if (!isAction(action) || !planId || (!isOverrideAction(action) && !Number.isInteger(installmentNo))) {
     return res.status(400).json({ error: 'action, planId and installmentNo are required' });
   }
 
@@ -83,6 +113,15 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
       return data;
     }
 
+    // resolved inside the callback so a retried transaction re-resolves against the fresh document
+    const resolved = resolveLoanPaymentOverride(existing, card.cardType);
+    const override = resolved?.amount ?? null;
+
+    if (action === 'override_clear' && !resolved) {
+      failure = { status: 409, body: { error: OVERRIDE_NOT_SET } };
+      return data;
+    }
+
     let result: LoanMathResult;
     if (action === 'payment') {
       result = recordLoanPayment(
@@ -93,20 +132,26 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
         now
       );
     } else if (action === 'correction') {
-      result = correctLoanPayment(
+      result = correctLoanPaymentWithOverride(
         existing,
         installmentNo,
         req.body?.delta,
         eventId('lpc'),
         now,
-        eventId('lpe')
+        eventId('lpe'),
+        override
       );
-    } else {
-      result = editFutureLoanInstallment(
+    } else if (action === 'future_edit') {
+      result = editFutureLoanInstallmentWithOverride(
         existing,
         installmentNo,
-        req.body?.payment
+        req.body?.payment,
+        override
       );
+    } else if (action === 'override_set') {
+      result = setLoanPaymentOverride(existing, req.body?.payment);
+    } else {
+      result = clearLoanPaymentOverride(existing);
     }
     if (!result.ok) {
       failure = {
@@ -119,12 +164,36 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
       return data;
     }
 
-    const nextPlan = {
-      ...existing,
-      ...result.value,
-      status: resolvePlanStatus({ ...existing, schedule: result.value.schedule }),
-      updatedAt: now
-    };
+    const status = resolvePlanStatus({ ...existing, schedule: result.value.schedule });
+    let nextPlan: CreditPlan;
+    if (isOverrideAction(action)) {
+      // New actions write an explicit key set (same as plans.ts applyMonthlyPaymentOverride) — never the
+      // LoanMathSuccess spread below, so no payoffAmount / changedPayment is written by them.
+      const { monthlyPaymentOverride: _previous, ...rest } = existing;
+      void _previous;
+      nextPlan = {
+        ...rest,
+        schedule: result.value.schedule,
+        monthlyPayment: result.value.monthlyPayment,
+        totalInterest: result.value.totalInterest,
+        totalPayable: result.value.totalPayable,
+        status,
+        updatedAt: now,
+        // override_set stores the validated X; override_clear omits the key (never null)
+        ...(action === 'override_set' ? { monthlyPaymentOverride: round2(toAmount(req.body?.payment)) } : {})
+      };
+    } else {
+      // Pre-existing spread (persists payoffAmount/changedPayment) — kept as is, not extended.
+      nextPlan = {
+        ...existing,
+        ...result.value,
+        status,
+        updatedAt: now
+      };
+      // A verified legacy override is materialised by any loan write, including the first payment,
+      // because that write destroys the evidence the inference needs.
+      if (resolved?.source === 'inferred') nextPlan = { ...nextPlan, monthlyPaymentOverride: resolved.amount };
+    }
     savedPlan = nextPlan;
     const plans = [...data.plans];
     plans[index] = nextPlan;

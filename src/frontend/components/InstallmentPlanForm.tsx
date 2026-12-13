@@ -24,6 +24,8 @@ import {
   toAmount
 } from '../../shared/utils/creditCardUtils';
 import { applyLoanMonthlyPaymentOverride } from '../../shared/utils/loanPaymentMath';
+import { resolveLoanPaymentOverride } from '../../shared/utils/loanPaymentOverride';
+import type { PlanLike } from '../../shared/utils/creditCardRevolving';
 import { getLoanActionErrorMessage } from '../../shared/utils/frontend/loanActionErrors';
 import { formatMonthKeyTH, THAI_MONTH_LABELS } from '../../shared/utils/dateUtils';
 import { BANK_ISSUERS, isBankIssuerKey } from '../../shared/utils/creditCardBankCatalog';
@@ -82,6 +84,8 @@ interface InstallmentPlanRecord {
   annualRate?: number | string | null;
   calcMethod?: string;
   schedule?: InstallmentScheduleItem[];
+  /** ค่างวดกำหนดเองที่เก็บไว้ (BR-CC-044) — อ่านผ่าน resolveLoanPaymentOverride เท่านั้น */
+  monthlyPaymentOverride?: number | null;
 }
 
 interface PlanFormState {
@@ -115,6 +119,8 @@ interface InstallmentPlanFormProps {
 const MONTH_PRESETS = [3, 6, 10, 12, 18, 24, 36, 48, 60];
 const LOAN_MONTH_PRESETS = [12, 24, 36, 48, 60, 84, 120, 180, 240, 300, 360];
 const CUSTOM_MONTHS = 'custom';
+// ค่างวดกำหนดเองถูกเก็บไว้กับสินเชื่อ (BR-CC-044) — บอกผู้ใช้ว่าคงอยู่หลังการเปลี่ยนแปลงภายหลัง และเปลี่ยนได้จากหน้าสินเชื่อ
+const OVERRIDE_PERSISTENCE_HELPER = 'ค่างวดนี้จะคงอยู่แม้ปรับอัตราดอกเบี้ย แก้ค่างวด หรือบันทึกการชำระภายหลัง และเปลี่ยนได้จากหน้าสินเชื่อหลังเริ่มผ่อนแล้ว';
 
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
 const INPUT = `min-h-11 w-full rounded-sm border border-border-interactive bg-surface-2 px-space-3 text-base text-primary outline-none transition-colors duration-fast ease-graphite focus:border-accent aria-[invalid=true]:border-neg ${FOCUS_RING}`;
@@ -161,23 +167,15 @@ function buildCycleHelperText(card: InstallmentCardOption | undefined): string {
 }
 
 /**
- * Case A prefill (BR-CC-044, I-5, user decision Q3): if the plan's stored row 1 payment differs
- * from today's `buildSchedule` for the same inputs, the stored amount is a previously-set override
- * — prefill it so saving (even an unrelated edit) keeps reproducing it. Equal → leave the field empty.
- * Only ever called for a zero-paid loan plan with more than one month.
+ * Case A prefill (BR-CC-044, I-5): the stored `monthlyPaymentOverride` first; when the field is
+ * absent, the same verified legacy inference the server uses (`resolveLoanPaymentOverride`, OQ-B2
+ * decided 2026-12-13) — so a row-1 one-off edit or a rounding-cent row 1 never prefills a sticky X.
+ * Anything else leaves the field empty (use the calculated installment).
  */
 function computeLoanOverridePrefill(plan: InstallmentPlanRecord | null, cardType: unknown): string {
-  if (!plan || !plan.months || plan.months <= 1) return '';
-  const paidCount = Array.isArray(plan.schedule) ? plan.schedule.filter(row => row?.paid === true).length : 0;
-  if (paidCount > 0) return '';
-  const storedFirst = plan.schedule?.[0]?.payment;
-  if (storedFirst === undefined || storedFirst === null) return '';
-  const result = validatePlanInput({ ...plan, annualRate: plan.annualRate ?? undefined }, { requirePurchaseDate: Boolean(plan.purchaseDate), cardType });
-  if (!result.valid) return '';
-  const fresh = buildSchedule({ ...result.value, calcMethod: result.value.calcMethod ?? undefined });
-  const freshFirst = fresh.schedule[0]?.payment;
-  if (freshFirst === undefined) return '';
-  return round2(toAmount(storedFirst)) !== freshFirst ? parseAndFormat(storedFirst) : '';
+  if (!plan) return '';
+  const resolved = resolveLoanPaymentOverride(plan as unknown as PlanLike, cardType);
+  return resolved ? parseAndFormat(resolved.amount) : '';
 }
 
 function createInitialForm(
@@ -883,6 +881,7 @@ export default function InstallmentPlanForm({
                     {isPrefilledOverride
                       ? `ค่างวดนี้กำหนดเองไว้ก่อนหน้า — ลบออกเพื่อกลับไปใช้ค่าที่ระบบคำนวณ (${formatCurrency(preview?.calculatedMonthlyPayment ?? 0)} บาท)`
                       : 'เว้นว่างเพื่อใช้ค่างวดที่ระบบคำนวณ · ทุกงวดจะเท่ากับยอดนี้ ยกเว้นงวดสุดท้ายที่ปรับให้ปิดยอดพอดี — ถ้าใส่มากกว่าค่างวดที่คำนวณ สินเชื่อจะปิดเร็วขึ้นและงวดสุดท้ายจะเป็นยอดที่เหลือ'}
+                    {` ${OVERRIDE_PERSISTENCE_HELPER}`}
                   </span>
                   {overrideFieldError && <span id="plan-monthlyPaymentOverride-error" className={ERROR_TEXT}>{overrideFieldError}</span>}
                 </div>

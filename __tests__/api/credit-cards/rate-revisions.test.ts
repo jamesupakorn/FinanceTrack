@@ -21,6 +21,7 @@ import {
   MAX_RATE_REVISIONS_PER_PLAN
 } from '../../../src/shared/utils/creditCardUtils';
 import { reviseEffectiveScheduleTail } from '../../../src/shared/utils/creditCardAmortization';
+import { applyLoanMonthlyPaymentOverride } from '../../../src/shared/utils/loanPaymentMath';
 import { summarisePlan } from '../../../src/shared/utils/creditCardRevolving';
 import { computeLoanRateRevisionPreview } from '../../../src/frontend/components/LoanRateRevisionDialog';
 import { buildRevisionFixturePlan, REVISION_FIXTURE_INPUTS } from '../../helpers/loanRateRevisionFixture';
@@ -548,5 +549,120 @@ describe.each<Mode>(['json', 'mongo'])('POST /api/credit-cards/rate-revisions �
     expect(preview.newPayment).toBe(stored.monthlyPayment);
     expect(preview.totalInterest).toBe(stored.totalInterest);
     expect(preview.fromInstallmentNo).toBe((stored.rateRevisions as Row[])[0].fromInstallmentNo);
+  });
+
+  // --- Task B / B-A: a stored (or verified legacy) custom installment X is re-applied to the revised tail ---
+
+  /** The same loan with X applied at creation (BR-CC-044), rows 1…paidCount paid, field stored unless `storeField` is false. */
+  function makeOverriddenLoanPlan(x: number, { paidCount = 0, storeField = true }: { paidCount?: number; storeField?: boolean } = {}): Row {
+    const level = buildSchedule(LOAN_INPUT);
+    const applied = applyLoanMonthlyPaymentOverride({ ...LOAN_INPUT, schedule: level.schedule }, x);
+    if (!applied.ok) throw new Error(applied.reason);
+    const schedule = applied.value.schedule.map(row => (row.no <= paidCount
+      ? { ...row, paid: true, paidAt: PAID_AT, paidSource: 'credit_card' }
+      : { ...row, paid: false, paidAt: null, paidSource: null }));
+    return makeLoanPlan({
+      overrides: {
+        schedule,
+        monthlyPayment: applied.value.monthlyPayment,
+        totalInterest: applied.value.totalInterest,
+        totalPayable: applied.value.totalPayable,
+        ...(storeField ? { monthlyPaymentOverride: x } : {})
+      }
+    });
+  }
+
+  it('AC-B-7: rate down with a stored X → rows k..last-1 == X, length shrinks or stays, field kept, one audit event', async () => {
+    const plan = makeOverriddenLoanPlan(8000, { paidCount: 12 });
+    await seedA({ cards: [makeLoan()], plans: [plan] });
+    const original = scheduleOf(plan);
+
+    const res = await post({ planId: LOAN_PLAN_ID, effectiveMonth: original[12].dueMonth, annualRate: 4 });
+
+    expect(res.status).toBe(200);
+    const stored = (await readDoc()).plans[0];
+    const schedule = scheduleOf(stored);
+    expect(schedule.length).toBeLessThanOrEqual(original.length);
+    expect(schedule.slice(0, 12)).toEqual(original.slice(0, 12));
+    schedule.slice(12, -1).forEach(row => expect(row.payment).toBe(8000));
+    expect(schedule[schedule.length - 1].payment).toBeLessThanOrEqual(8000);
+    expect(stored.monthlyPayment).toBe(8000);
+    expect(stored.monthlyPaymentOverride).toBe(8000);
+    expect(stored.months).toBe(240);
+    expect(round2(schedule.reduce((sum, row) => sum + row.principal, 0))).toBe(1000000);
+    expect(stored).not.toHaveProperty('payoffAmount');
+    expect(stored).not.toHaveProperty('changedPayment');
+    expect(await auditEvents()).toHaveLength(1);
+
+    // the dialog preview (same shared function, X resolved client-side) equals the stored result
+    const preview = computeLoanRateRevisionPreview(summarisePlan(plan) as unknown as Parameters<typeof computeLoanRateRevisionPreview>[0], original[12].dueMonth, 4, 8000);
+    expect(preview.ok).toBe(true);
+    if (preview.ok) {
+      expect(preview.newPayment).toBe(stored.monthlyPayment);
+      expect(preview.totalInterest).toBe(stored.totalInterest);
+      expect(preview.lastInstallmentNo).toBe(schedule.length);
+    }
+  });
+
+  it('AC-B-7: rate up beyond X capacity → length unchanged, rows k..last-1 == X, last row is a balloon', async () => {
+    const plan = makeOverriddenLoanPlan(7300, { paidCount: 12 });
+    await seedA({ cards: [makeLoan()], plans: [plan] });
+    const original = scheduleOf(plan);
+
+    const res = await post({ planId: LOAN_PLAN_ID, effectiveMonth: original[12].dueMonth, annualRate: 9 });
+
+    expect(res.status).toBe(200);
+    const schedule = scheduleOf((await readDoc()).plans[0]);
+    expect(schedule).toHaveLength(original.length);
+    schedule.slice(12, -1).forEach(row => expect(row.payment).toBe(7300));
+    expect(schedule[schedule.length - 1].payment).toBeGreaterThan(7300);
+    expect(round2(schedule.reduce((sum, row) => sum + row.principal, 0))).toBe(1000000);
+  });
+
+  it('AC-B-7: X <= the interest of revised row k → 409 payment override below interest, nothing written', async () => {
+    const plan = makeOverriddenLoanPlan(8000, { paidCount: 12 });
+    await seedA({ cards: [makeLoan()], plans: [plan] });
+    await expectRejected({ planId: LOAN_PLAN_ID, effectiveMonth: scheduleOf(plan)[12].dueMonth, annualRate: 100 }, 409, 'payment override below interest');
+  });
+
+  it('AC-B-7 / AR-2: k = N on an overridden plan → 200 with the same schedule as the no-X result (no 409)', async () => {
+    const plan = makeOverriddenLoanPlan(8000);
+    const rows = scheduleOf(plan);
+    const n = rows.length;
+    await seedA({ cards: [makeLoan()], plans: [plan] });
+
+    const res = await post({ planId: LOAN_PLAN_ID, effectiveMonth: rows[n - 1].dueMonth, annualRate: 100 });
+
+    expect(res.status).toBe(200);
+    const level = reviseEffectiveScheduleTail({ totalPrice: 1000000, schedule: rows }, { fromInstallmentNo: n, annualRate: 100 });
+    if (!level.ok) throw new Error(level.reason);
+    const stored = (await readDoc()).plans[0];
+    expect(stored.schedule).toEqual(level.schedule);
+    expect(stored.monthlyPaymentOverride).toBe(8000);
+  });
+
+  it('E-7: k = 1, zero paid, verified legacy X (no field) → X re-applied and materialised with the revision write', async () => {
+    const plan = makeOverriddenLoanPlan(8000, { storeField: false });
+    await seedA({ cards: [makeLoan()], plans: [plan] });
+
+    const res = await post({ planId: LOAN_PLAN_ID, effectiveMonth: '2026-12', annualRate: 5 });
+
+    expect(res.status).toBe(200);
+    const stored = (await readDoc()).plans[0];
+    expect(stored.monthlyPaymentOverride).toBe(8000);
+    scheduleOf(stored).slice(0, -1).forEach(row => expect(row.payment).toBe(8000));
+  });
+
+  it('AC-B-3: a plan without X (no field, no verified inference) stores exactly the level revision', async () => {
+    const plan = makeLoanPlan({ paidCount: 12 });
+    await seedA({ cards: [makeLoan()], plans: [plan] });
+    const rows = scheduleOf(plan);
+    const res = await post({ planId: LOAN_PLAN_ID, effectiveMonth: rows[12].dueMonth, annualRate: 7 });
+    expect(res.status).toBe(200);
+    const level = reviseEffectiveScheduleTail({ totalPrice: 1000000, schedule: rows }, { fromInstallmentNo: 13, annualRate: 7 });
+    if (!level.ok) throw new Error(level.reason);
+    const stored = (await readDoc()).plans[0];
+    expect(stored.schedule).toEqual(level.schedule);
+    expect(stored).not.toHaveProperty('monthlyPaymentOverride');
   });
 });

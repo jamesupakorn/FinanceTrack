@@ -288,3 +288,46 @@ test('credit-card detail keeps its existing chrome (no loan header)', () => {
   expect(screen.getByText('หนี้คงเหลือรวม 900.00 ฿')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /เพิ่มรายจ่าย/ }).length).toBeGreaterThan(0);
 });
+
+// Task B — "ค่างวดที่กำหนดเอง" block in the loan section (BR-CC-044, AC-B-13)
+describe('loan custom installment block', () => {
+  test('shows the stored X and a เปลี่ยนค่างวด trigger that calls onEditPaymentOverride', async () => {
+    const user = userEvent.setup();
+    const onEditPaymentOverride = jest.fn();
+    const plan = { ...loanPlan, monthlyPaymentOverride: 8000 };
+    render(<CreditCardDetail card={loanCard} plans={[plan]} onEditPaymentOverride={onEditPaymentOverride} />);
+    expect(screen.getByRole('heading', { name: 'ค่างวดที่กำหนดเอง' })).toBeInTheDocument();
+    expect(screen.getByTestId('loan-override-value')).toHaveTextContent('8,000.00 บาท');
+    const trigger = screen.getByRole('button', { name: 'เปลี่ยนค่างวด' });
+    expect(trigger).not.toHaveAttribute('aria-disabled');
+    await user.click(trigger);
+    expect(onEditPaymentOverride).toHaveBeenCalledWith(plan);
+  });
+
+  test('without X shows ใช้ค่างวดที่ระบบคำนวณ and a ตั้งค่างวดเอง trigger', () => {
+    render(<CreditCardDetail card={loanCard} plans={[loanPlan]} />);
+    expect(screen.getByTestId('loan-override-value')).toHaveTextContent('ใช้ค่างวดที่ระบบคำนวณ');
+    expect(screen.getByRole('button', { name: 'ตั้งค่างวดเอง' })).toBeInTheDocument();
+  });
+
+  test('a corrupt stored field reads as absent (E-11)', () => {
+    render(<CreditCardDetail card={loanCard} plans={[{ ...loanPlan, monthlyPaymentOverride: '8000' }]} />);
+    expect(screen.getByTestId('loan-override-value')).toHaveTextContent('ใช้ค่างวดที่ระบบคำนวณ');
+  });
+
+  test.each([
+    ['completed (E-4)', { status: 'completed', schedule: schedule.map(row => ({ ...row, paid: true })) }, 'สินเชื่อนี้ไม่ได้อยู่ระหว่างผ่อนแล้ว'],
+    ['cancelled (E-12)', { status: 'cancelled_early' }, 'สินเชื่อนี้ไม่ได้อยู่ระหว่างผ่อนแล้ว'],
+    ['only the last row unpaid (E-3)', { schedule: schedule.map((row, index) => ({ ...row, paid: index < months - 1 })) }, 'เหลืองวดสุดท้ายงวดเดียว']
+  ])('%s: trigger is aria-disabled with a visible reason and does not call the handler', async (_name, extra, reason) => {
+    const user = userEvent.setup();
+    const onEditPaymentOverride = jest.fn();
+    render(<CreditCardDetail card={loanCard} plans={[{ ...loanPlan, ...extra, monthlyPaymentOverride: 8000 }]} onEditPaymentOverride={onEditPaymentOverride} />);
+    const trigger = screen.getByRole('button', { name: 'เปลี่ยนค่างวด' });
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(trigger).toHaveAccessibleDescription(reason);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    await user.click(trigger);
+    expect(onEditPaymentOverride).not.toHaveBeenCalled();
+  });
+});

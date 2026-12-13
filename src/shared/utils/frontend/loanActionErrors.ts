@@ -1,7 +1,7 @@
 import { formatCurrency } from './numberUtils';
 import type { LoanInstallmentAction } from '../../../frontend/components/LoanInstallmentActionDialog';
 
-export type LoanActionErrorKind = LoanInstallmentAction | 'future_edit';
+export type LoanActionErrorKind = LoanInstallmentAction | 'future_edit' | 'override';
 
 export function getLoanActionErrorMessage(error: unknown, action: LoanActionErrorKind): string {
   const failure = error as (Error & { code?: string; data?: { payoffAmount?: number } }) | null;
@@ -22,9 +22,11 @@ export function getLoanActionErrorMessage(error: unknown, action: LoanActionErro
     invalid_schedule: 'ตารางสินเชื่อไม่สมบูรณ์ กรุณาโหลดหน้าใหม่',
     invalid_history: 'ประวัติชำระไม่สมบูรณ์ กรุณาโหลดหน้าใหม่',
     'plan not found': 'ไม่พบตารางสินเชื่อนี้แล้ว กรุณาโหลดหน้าใหม่',
-    'plan is cancelled': 'สินเชื่อนี้ถูกยกเลิกแล้ว'
+    'plan is cancelled': 'สินเชื่อนี้ถูกยกเลิกแล้ว',
+    'override not set': 'สินเชื่อนี้ใช้ค่างวดที่ระบบคำนวณอยู่แล้ว'
   };
   if (failure?.code && messages[failure.code]) return messages[failure.code];
   if (failure?.message) return failure.message;
+  if (action === 'override') return 'บันทึกค่างวดไม่สำเร็จ';
   return action === 'payment' ? 'บันทึกการชำระไม่สำเร็จ' : 'บันทึกการแก้ไขไม่สำเร็จ';
 }

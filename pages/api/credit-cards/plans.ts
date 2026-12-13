@@ -28,7 +28,9 @@ import {
   PLAN_STATUS,
   isLoanCardType,
   getCurrentMonthKey,
-  getPlanInstallmentTotal
+  getPlanInstallmentTotal,
+  round2,
+  toAmount
 } from '../../../src/shared/utils/creditCardUtils';
 import { createLoanPlan } from '../../../src/shared/utils/backend/loanPlanFactory';
 import { withAudit } from '../../../lib/auditedMutation';
@@ -71,7 +73,9 @@ function validationFailure(errors: Record<string, string>) {
  * Applies `monthlyPaymentOverride` (BR-CC-044, I-3) to an in-flight loan plan before the single
  * existing write. On success, only `schedule` / `monthlyPayment` / `totalInterest` / `totalPayable`
  * are overwritten — `payoffAmount`, `changedPayment` and `loanPaymentEvents` from the helper's
- * result are not persisted.
+ * result are not persisted. The validated user input X itself is stored as `monthlyPaymentOverride`
+ * so later loan actions re-apply it — only when the plan has more than one row, because a one-row
+ * plan is accepted without validating the amount (E-LPO-1), so its value must never be persisted.
  */
 function applyMonthlyPaymentOverride(
   plan: CreditPlan,
@@ -81,13 +85,15 @@ function applyMonthlyPaymentOverride(
   if (!result.ok) {
     return { status: loanMathFailureStatus(result.reason), body: { error: result.reason } };
   }
+  const eligible = Array.isArray(plan.schedule) && plan.schedule.length > 1;
   return {
     plan: {
       ...plan,
       schedule: result.value.schedule,
       monthlyPayment: result.value.monthlyPayment,
       totalInterest: result.value.totalInterest,
-      totalPayable: result.value.totalPayable
+      totalPayable: result.value.totalPayable,
+      ...(eligible ? { monthlyPaymentOverride: round2(toAmount(override as number | string)) } : {})
     }
   };
 }
