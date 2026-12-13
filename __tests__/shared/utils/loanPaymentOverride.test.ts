@@ -218,6 +218,23 @@ describe('...WithOverride compositions', () => {
     expect(result.value).not.toHaveProperty('changedPayment');
   });
 
+  test('B-D full term, all paid: a reopening correction puts the balance on one row after the term (with X too)', () => {
+    const lowX = 9000; // below the calculated installment: schedule runs the full 12-row term
+    const created: TestPlan = { ...overriddenPlan(lowX), monthlyPaymentOverride: lowX };
+    expect(created.schedule).toHaveLength(12);
+    const allPaid = pay(created, 12);
+    const plain = correctLoanPayment(allPaid, 12, -500, 'lpc_1', '2027-12-06T00:00:00.000Z', 'lpe_legacy');
+    const result = correctLoanPaymentWithOverride(allPaid, 12, -500, 'lpc_1', '2027-12-06T00:00:00.000Z', 'lpe_legacy', lowX);
+    expect(plain.ok && result.ok).toBe(true);
+    if (!plain.ok || !result.ok) return;
+    for (const schedule of [plain.value.schedule, result.value.schedule]) {
+      expect(schedule).toHaveLength(13);
+      const extra = schedule[12];
+      expect(extra).toMatchObject({ no: 13, dueMonth: '2028-01', paid: false, principal: 500, interest: 2.5, payment: 502.5 });
+    }
+    expect(result.value).not.toHaveProperty('changedPayment');
+  });
+
   test('B-E set: paid rows byte-identical, rows f..last-1 == new X; X == P_f / X > P_f rejected', () => {
     const result = setLoanPaymentOverride(plan, 8000);
     expect(result.ok).toBe(true);

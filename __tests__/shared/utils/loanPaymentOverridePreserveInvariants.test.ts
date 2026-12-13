@@ -89,14 +89,14 @@ function expectInvariants(
   rows: readonly LoanScheduleRow[],
   before: readonly LoanScheduleRow[],
   plan: Plan,
-  opts: { sigmaPrincipal?: number; changedPaidNo?: number } = {}
+  opts: { sigmaPrincipal?: number; changedPaidNo?: number; maxLength?: number } = {}
 ) {
   rows.forEach((row, index) => {
     expect(row.no).toBe(index + 1);
     expect(row.dueMonth).toBe(addMonths(plan.startMonth, index));
     expect(row.payment).toBe(round2(row.principal + row.interest));
   });
-  expect(rows.length).toBeLessThanOrEqual(Math.max(before.length, plan.months));
+  expect(rows.length).toBeLessThanOrEqual(opts.maxLength ?? Math.max(before.length, plan.months));
   const sigma = round2(rows.reduce((sum, row) => sum + row.principal, 0));
   expect(sigma).toBe(opts.sigmaPrincipal ?? plan.totalPrice);
   before.forEach((row, index) => {
@@ -201,9 +201,14 @@ describe.each(MONTHS)('preserve re-apply oracle — months %i', (monthsUnderTest
       }
     }
 
-    // --- B-A rate revision at k = f: up, down, below-interest, k = N ----------------------------------
+    // --- B-A rate revision at k = f: up, down, below-interest, k = N; plus mid-tail f < k < N (S-2) --
     const revisionCases: Array<{ k: number; newRate: number }> = [{ k: f, newRate: round2(rate + 3) }, { k: f, newRate: 60 }, { k: n, newRate: round2(rate + 1) }];
     if (rate >= 2) revisionCases.push({ k: f, newRate: round2(rate - 2) });
+    const kMid = Math.floor((f + n) / 2);
+    if (kMid > f && kMid < n) {
+      revisionCases.push({ k: kMid, newRate: round2(rate + 3) });
+      if (rate >= 2) revisionCases.push({ k: kMid, newRate: round2(rate - 2) });
+    }
     for (const { k, newRate } of revisionCases) {
       const revision = { fromInstallmentNo: k, effectiveMonth: rows[k - 1].dueMonth, previousRate: rate, newRate };
       const level = reviseEffectiveScheduleTail({ totalPrice: price, schedule: rows }, { fromInstallmentNo: k, annualRate: newRate });
@@ -267,7 +272,7 @@ describe.each(MONTHS)('preserve re-apply oracle — months %i', (monthsUnderTest
 
 // B-D with no unpaid tail: every row paid, then a correction that reopens the balance (down) or one
 // that overpays (up). With X the reopened balance closes where X clears it; the length never exceeds
-// max(N, months). Without X (null) the result is exactly today's (padding to months, OQ-1 kept).
+// max(months, N + 1): one row past a full term (S-3). Without X (null) the result equals correctLoanPayment.
 describe('correction with no unpaid tail (B-D, AC-B-6)', () => {
   const grid = PRICES.flatMap(price => [6, 12, 60].flatMap(months => RATES.flatMap(rate => [1.1, 1.7].map(factor => [price, months, rate, factor] as const))));
 
@@ -294,13 +299,15 @@ describe('correction with no unpaid tail (B-D, AC-B-6)', () => {
         expect(result).toEqual(plain);
         continue;
       }
-      expect(out.length).toBeLessThanOrEqual(Math.max(n, months));
-      const expected = oracle({ totalPrice: price, startMonth: START, baseRate: rate, revisions: [], prefix: out }, fAfter, Math.max(n, months), x, 'preserve');
+      // every row is paid, so the reopened balance may run one row past a full term (S-3, 2026-12-14)
+      const termEnd = Math.max(months, n + 1);
+      expect(out.length).toBeLessThanOrEqual(termEnd);
+      const expected = oracle({ totalPrice: price, startMonth: START, baseRate: rate, revisions: [], prefix: out }, fAfter, termEnd, x, 'preserve');
       if (typeof expected === 'string') throw new Error(expected);
       expect(out.slice(fAfter - 1).map(pick)).toEqual(expected.map(pick));
       expect(result.value).not.toHaveProperty('changedPayment');
       const sigmaPlain = round2(plain.value.schedule.reduce((sum, row) => sum + row.principal, 0));
-      expectInvariants(out, rows, plan, { sigmaPrincipal: sigmaPlain, changedPaidNo: target });
+      expectInvariants(out, rows, plan, { sigmaPrincipal: sigmaPlain, changedPaidNo: target, maxLength: termEnd });
     }
   });
 });
