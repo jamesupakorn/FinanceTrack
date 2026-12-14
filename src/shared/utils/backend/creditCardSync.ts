@@ -579,7 +579,7 @@ export function buildCardMonthDueMap(
 // จ่ายยอดรวมบัตร (spec-credit-card-spend §5.3 · SPEND-5/6/7/8/9)
 // ---------------------------------------------------------------------------
 
-export type CardTotalPayStatus = 'ok' | 'not_found' | 'needs_choice' | 'limit_reached';
+export type CardTotalPayStatus = 'ok' | 'not_found' | 'needs_choice' | 'limit_reached' | 'loan_payment_immutable';
 
 interface CardTotalPayData {
   cards: unknown[];
@@ -630,6 +630,9 @@ export function planCardTotalPaid(
   }
 
   const state = computeCardMonthState(card, data, month);
+  // P-1 R-11 (O-3): สินเชื่อชำระผ่าน /api/credit-cards/loan-adjustments เท่านั้น — เส้นทางยอดรวมบัตรห้ามเปลี่ยน paid
+  // ทั้ง 2 ทิศทาง (กฎเดียวกับ cci_, fix1 §1) · Save All ที่ echo paid=false ค้างเคยยกเลิกงวดที่ชำระแล้วโดย event ยังอยู่
+  if (isLoanCardType(card.cardType)) return { status: 'loan_payment_immutable', paid: state.paid, applied: 0 };
   if (onlyOnTransition && state.paid === paid) return { status: 'ok', paid: state.paid, applied: 0 };
 
   const cycleList = data.cycles as SyncCycle[];
@@ -847,7 +850,7 @@ interface CreditCardPaidKeyResult {
  * (ADR-028) เพื่อให้รู้ผลลัพธ์ที่แม่นยำกว่า applyCreditCardPaidFromExpensePayload (ซึ่งคืนแค่จำนวนรวม):
  *   - 'not_found'     ไม่พบแผนผ่อน/แถว หรือบัตรไม่ใช่ของ userId นี้
  *   - 'cancelled'      แผนผ่อนถูกยกเลิกแล้ว ห้ามแก้สถานะการชำระอีก (BR-CC-009)
- *   - 'loan_payment_immutable' cci_ ของแผนสินเชื่อเท่านั้น: เส้นทางเดิมนี้ห้ามเปลี่ยน paid ทั้ง 2 ทิศทางอีกต่อไป
+ *   - 'loan_payment_immutable' cci_ ของแผนสินเชื่อ และ ccr_ ของบัตรสินเชื่อ (P-1 R-11): ห้ามเปลี่ยน paid ทั้ง 2 ทิศทาง
  *                      (fix1 §1) — ใช้ POST /api/credit-cards/loan-adjustments เพื่อบันทึก/แก้ไขการชำระแทน
  *   - 'limit_reached'  ยอดหมุนเวียนยังไม่มี cycle ของเดือนนี้ และสร้างใหม่ไม่ได้ (ครบ MAX_REVOLVING_CYCLES_PER_CARD)
  *                      — ไม่มีอะไรถูกเขียนเลย งวดผ่อนก็ไม่ถูกจ่าย (AC-S11)

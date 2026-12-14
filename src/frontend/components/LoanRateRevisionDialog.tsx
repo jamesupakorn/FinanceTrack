@@ -2,7 +2,8 @@
  * คอมโพเนนต์: LoanRateRevisionDialog — ปรับอัตราดอกเบี้ยสินเชื่อตั้งแต่งวดที่เลือก (UX_SPEC loan-installments §7, J-4)
  *
  * preview เป็นแค่คำแนะนำ — server คำนวณใหม่เองทั้งหมด (CLAUDE.md money rule) แต่ใช้โค้ดชุดเดียวกับ server:
- * k มาจาก findRevisionInstallmentNo และตัวเลขมาจาก reviseEffectiveScheduleTail (N-4, AC-LN-25)
+ * k มาจาก findRevisionInstallmentNo และตัวเลขมาจาก reviseLoanRateWithOverride (N-4, AC-LN-25) ซึ่ง reconcile
+ * งวดที่ยังไม่ชำระจากยอด replay แล้วตั้งราคาส่วนท้ายจาก B(k) เหมือน route ทุกประการ (P-1 R-4: preview == save)
  *
  * bottom sheet ต่ำกว่า 768px / กลางจอ max-w-md ตั้งแต่ 768px (`md:` ตัวเดียว) — ปุ่มยืนยันอยู่ footer ล่างสุดเสมอ
  */

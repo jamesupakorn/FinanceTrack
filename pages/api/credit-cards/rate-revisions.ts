@@ -33,7 +33,9 @@ import {
   findRevisionInstallmentNo,
   isRevisableSchedule
 } from '../../../src/shared/utils/creditCardAmortization';
-// ขั้น level ยังเป็น reviseEffectiveScheduleTail (ภายใน reviseLoanRateWithOverride) แล้วจึงใช้ X ซ้ำ — helper ตัวเดียวกับ preview
+// reviseLoanRateWithOverride ทำงานบน working plan (P-1: restore R-12 → reconcile R-3) แล้วขั้น level เป็น
+// reviseEffectiveScheduleTail ที่ตั้งราคาจากยอด replay B(k) จากนั้นจึงใช้ X ซ้ำ — helper ตัวเดียวกับ preview
+// ตารางที่บันทึกจึงรวมงวด f..k−1 ที่ reconcile แล้ว (การซ่อมแผนเก่าที่ส่วนท้ายตั้งราคาผิด)
 import { resolveLoanPaymentOverride, reviseLoanRateWithOverride } from '../../../src/shared/utils/loanPaymentOverride';
 import { loanMathFailureStatus } from '../../../src/shared/utils/backend/loanMathFailureStatus';
 import { withAudit } from '../../../lib/auditedMutation';
@@ -160,11 +162,14 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
         fail(409, 'payment override below interest');
       } else if (revised.reason === 'no_balance') {
         fail(409, 'plan has no remaining balance');
-      } else if (revised.reason === 'paid_in_tail' || revised.reason === 'out_of_range') {
-        // ตรวจไว้หมดแล้วข้างบน
+      } else if (revised.reason === 'out_of_range') {
+        // P-1 R-4: working plan ที่ reconcile ด้วย X อาจปิดตารางก่อนงวด k — งวดนั้นไม่มีอยู่ในตารางที่ผู้ใช้เห็น
+        fail(400, 'effectiveMonth is not an installment month');
+      } else if (revised.reason === 'paid_in_tail') {
+        // ตรวจกับตารางที่เก็บไว้แล้วข้างบน — ยังเกิดได้เมื่อ restore (R-12) ทำให้งวด >= k กลับเป็นชำระแล้ว
         fail(409, 'tail has paid installments');
       } else {
-        // LoanMathFailure จากขั้นใช้ X ซ้ำ (เกิดได้เฉพาะแผนที่ข้อมูลเสีย) — ห้ามตกไปเป็น 'tail has paid installments'
+        // LoanMathFailure จากขั้น replay B(k) หรือขั้นใช้ X ซ้ำ (เกิดได้เฉพาะแผนที่ข้อมูลเสีย) — ห้ามตกไปเป็น 'tail has paid installments'
         fail(loanMathFailureStatus(revised.reason), revised.reason);
       }
       return data;

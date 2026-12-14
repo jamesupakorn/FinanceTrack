@@ -17,12 +17,16 @@
  *   field ใหม่ต้องเพิ่ม **ทั้งสองที่** มิฉะนั้นโหมด JSON ทำงานปกติแต่ Mongo กลืนข้อมูลหายเงียบ ๆ (AC-73)
  *
  * userId เป็น argument แรกที่บังคับเสมอ และไม่มีฟังก์ชันอ่านแบบไม่ scope ผู้ใช้ (R-3)
+ *
+ * P-1 R-9: ค่าที่คืน (getUserCreditData และผลของ updateUserCreditData) เป็น read projection ของแผนสินเชื่อ
+ *   (projectCreditDataForRead) — updater ได้ข้อมูลที่เก็บไว้จริง (ไม่ project) และสิ่งที่ persist คือค่าที่ updater คืนเท่านั้น
  */
 
 import { isJsonMode, getMongoCollection } from '../../../../lib/dataSource';
 import { getUserData, updateUserData } from '../../../backend/data/userUtils';
 import { assertScopedUserId } from './userRequest';
 import type { CardLike, PlanLike, StoredRevolvingCycle, StoredSpendItem } from '../creditCardRevolving';
+import { projectCreditDataForRead } from '../loanPaymentOverride';
 
 const COLLECTION_NAME = 'credit_cards';
 const JSON_FILENAME = 'credit_cards.json';
@@ -75,13 +79,13 @@ export async function getUserCreditData(userId: unknown): Promise<CreditData> {
   const scopedUserId = assertUserScope(userId);
 
   if (isJsonMode()) {
-    return normaliseCreditData(getUserData(JSON_FILENAME, scopedUserId));
+    return projectCreditDataForRead(normaliseCreditData(getUserData(JSON_FILENAME, scopedUserId)));
   }
 
   const collection = await getMongoCollection(COLLECTION_NAME);
   // scope ด้วย userId เท่านั้น — ห้าม fallback ไป { userId: { $exists: false } } (BR-CC-001)
   const doc = await collection.findOne({ userId: scopedUserId });
-  return normaliseCreditData(doc);
+  return projectCreditDataForRead(normaliseCreditData(doc));
 }
 
 /**
@@ -105,7 +109,7 @@ export async function updateUserCreditData(
       const updated = normaliseCreditData(updater(current));
       return { ...updated, updatedAt: new Date().toISOString() };
     });
-    return normaliseCreditData(next);
+    return projectCreditDataForRead(normaliseCreditData(next));
   }
 
   const collection = await getMongoCollection(COLLECTION_NAME);
@@ -127,5 +131,5 @@ export async function updateUserCreditData(
     { $set: payload },
     { upsert: true }
   );
-  return normaliseCreditData(payload);
+  return projectCreditDataForRead(normaliseCreditData(payload));
 }
