@@ -2,10 +2,12 @@
 // Task B — persisted custom loan installment (BR-CC-044 / ADR-038): read / verified legacy inference /
 // resolve, the null-override passthrough identity of every `...WithOverride` composition, and set/clear.
 import { buildSchedule, reviseEffectiveScheduleTail } from '../../../src/shared/utils/creditCardAmortization';
+import { addMonths } from '../../../src/shared/utils/creditCardBasics';
 import {
   applyLoanMonthlyPaymentOverride,
   correctLoanPayment,
   editFutureLoanInstallment,
+  getLoanPayoffAmount,
   recordLoanPayment,
   relevelLoanTail,
   type LoanMathPlan
@@ -344,5 +346,217 @@ describe('reviseLoanRateWithOverride (B-A)', () => {
     const n = rows.length;
     const level = reviseEffectiveScheduleTail({ totalPrice: 120000, schedule: rows }, { fromInstallmentNo: n, annualRate: 100 });
     expect(revise(100, n, 1)).toEqual(level);
+  });
+});
+
+// S-3 (user decision 2026-12-14): a correction on a loan whose every row up to the contract term is paid
+// puts the reopened balance on ONE row after the term (row N+1 = balance + one month's interest at the rate in
+// force that month); `months` is unchanged. Expectations below are computed by hand (independent replay), not
+// through loanPaymentMath. AC-S3-1/2 base case, AC-S3-3 rate revision, AC-S3-4 second reopening, AC-S3-6 scope,
+// AC-S3-7 earlier-row correction, AC-S3-8 follow-on actions on the reopened row.
+describe('S-3 reopened full-term loan: one row after the term', () => {
+  type Revision = { effectiveMonth: string; previousRate: number; newRate: number };
+  type Value = { schedule: Row[]; loanPaymentEvents: unknown[] };
+  const AT = '2028-01-10T00:00:00.000Z';
+  const VARIANTS: Array<[string, number | null]> = [['no X', null], ['X = 9000', 9000]];
+
+  function rateAt(base: number, revisions: Revision[], month: string): number {
+    let rate = revisions[0]?.previousRate ?? base;
+    for (const revision of revisions) if (revision.effectiveMonth <= month) rate = revision.newRate;
+    return rate;
+  }
+
+  /** Independent replay of net payments: interest = round2(bal * r), bal = round2(bal + interest - net). */
+  function replayBalance(rows: Row[], net: Record<number, number>, base = 6, revisions: Revision[] = []): number {
+    let balance = 120000;
+    for (const row of rows) {
+      const interest = round2(balance * (rateAt(base, revisions, row.dueMonth) / 100 / 12));
+      balance = Math.max(0, round2(balance + interest - (net[row.no] ?? row.payment)));
+    }
+    return balance;
+  }
+
+  /** Spec item 2: the single reopened row. */
+  function reopenRow(no: number, balance: number, annualRate = 6) {
+    const interest = round2(balance * (annualRate / 100 / 12));
+    return {
+      no, dueMonth: addMonths('2027-01', no - 1), payment: round2(balance + interest), principal: balance, interest,
+      paid: false, paidAt: null, paidSource: null
+    };
+  }
+
+  function payRange(plan: TestPlan, from: number, to: number): TestPlan {
+    let current = plan;
+    for (let no = from; no <= to; no += 1) {
+      const row = (current.schedule as Row[])[no - 1];
+      const result = recordLoanPayment(current, no, row.payment, `lpe_${no}`, '2027-01-05T00:00:00.000Z');
+      if (!result.ok) throw new Error(`pay ${no}: ${result.reason}`);
+      current = { ...current, schedule: result.value.schedule, loanPaymentEvents: result.value.loanPaymentEvents };
+    }
+    return current;
+  }
+
+  /** Fully paid 12-row loan: level (no X) or built and paid with X = 9000 (below the calculated installment). */
+  function fullyPaid(x: number | null): TestPlan {
+    const created: TestPlan = x === null ? levelPlan() : { ...overriddenPlan(x), monthlyPaymentOverride: x };
+    expect(created.schedule).toHaveLength(12);
+    return payRange(created, 1, 12);
+  }
+
+  function correct(plan: TestPlan, no: number, delta: number, x: number | null, id = 'lpc_1') {
+    const result = x === null
+      ? correctLoanPayment(plan, no, delta, id, AT, `lpe_legacy_${id}`)
+      : correctLoanPaymentWithOverride(plan, no, delta, id, AT, `lpe_legacy_${id}`, x);
+    if (!result.ok) throw new Error(`correct ${no}: ${result.reason}`);
+    return result.value;
+  }
+
+  const merge = (plan: TestPlan, value: Value): TestPlan => ({ ...plan, schedule: value.schedule, loanPaymentEvents: value.loanPaymentEvents });
+  const sumPrincipal = (rows: Row[]) => round2(rows.reduce((sum, row) => sum + row.principal, 0));
+
+  test.each(VARIANTS)('AC-S3-1/2/6 (%s): correcting row N down adds row N+1 = balance + interest; Σprincipal == totalPrice', (_label, x) => {
+    const plan = fullyPaid(x);
+    const before = plan.schedule as Row[];
+    const value = correct(plan, 12, -500, x);
+    const rows = value.schedule as Row[];
+    expect(rows).toHaveLength(13);
+    expect(rows.slice(0, 11)).toEqual(before.slice(0, 11));
+    expect(rows[11]).toMatchObject({ no: 12, paid: true, payment: round2(before[11].payment - 500) });
+    const balance = replayBalance(before, { 12: round2(before[11].payment - 500) });
+    expect(balance).toBe(500);
+    expect(rows[12]).toEqual(reopenRow(13, balance));
+    expect(value.payoffAmount).toBe(rows[12].payment);
+    expect(getLoanPayoffAmount(merge(plan, value))).toBe(rows[12].payment);
+    expect(value).not.toHaveProperty('months');
+    expect(value).not.toHaveProperty('changedPayment');
+    expect(sumPrincipal(rows)).toBe(120000); // AC-S3-6: j = N
+  });
+
+  test.each(VARIANTS)('AC-S3-3 (%s): a revision effective exactly at row N+1\'s month prices row N+1 at the revised rate', (_label, x) => {
+    const paid = fullyPaid(x);
+    const revisions = [{ effectiveMonth: '2028-01', previousRate: 6, newRate: 12 }];
+    const plan: TestPlan = { ...paid, annualRate: 12, rateRevisions: revisions };
+    const before = plan.schedule as Row[];
+    const rows = correct(plan, 12, -500, x).schedule as Row[];
+    expect(rows).toHaveLength(13);
+    const balance = replayBalance(before, { 12: round2(before[11].payment - 500) }, 6, revisions);
+    expect(rows[12]).toEqual(reopenRow(13, balance, 12));
+    expect(rows[12].interest).toBe(5); // 500 * 12% / 12, not the original 6% (2.50)
+  });
+
+  test('AC-S3-3: a mid-term revision (row 7 -> 9%) still in force at row N+1 prices it at 9%', () => {
+    const head = payRange(levelPlan(), 1, 6);
+    const level = reviseEffectiveScheduleTail({ totalPrice: 120000, schedule: head.schedule as Row[] }, { fromInstallmentNo: 7, annualRate: 9 });
+    if (!level.ok) throw new Error(level.reason);
+    const revisions = [{ effectiveMonth: '2027-07', previousRate: 6, newRate: 9 }];
+    const plan = payRange({ ...head, annualRate: 9, rateRevisions: revisions, schedule: level.schedule }, 7, 12);
+    const before = plan.schedule as Row[];
+    const rows = correct(plan, 12, -500, null).schedule as Row[];
+    expect(rows).toHaveLength(13);
+    const balance = replayBalance(before, { 12: round2(before[11].payment - 500) }, 6, revisions);
+    expect(rows[12]).toEqual(reopenRow(13, balance, 9));
+    expect(rows[12].interest).toBe(round2(balance * 0.0075));
+  });
+
+  test.each(VARIANTS)('AC-S3-4 (%s): paying row N+1 completes the loan; a second reopening adds row N+2', (_label, x) => {
+    const reopened = merge(fullyPaid(x), correct(fullyPaid(x), 12, -500, x));
+    const payoff = getLoanPayoffAmount(reopened);
+    const paid = recordLoanPayment(reopened, 13, payoff, 'lpe_13', AT);
+    if (!paid.ok) throw new Error(paid.reason);
+    const completed = merge(reopened, paid.value);
+    expect(completed.schedule).toHaveLength(13);
+    expect((completed.schedule as Row[]).every(row => row.paid === true)).toBe(true);
+
+    const before = completed.schedule as Row[];
+    const value = correct(completed, 13, -100, x, 'lpc_2');
+    const rows = value.schedule as Row[];
+    expect(rows).toHaveLength(14);
+    expect(rows.slice(0, 12)).toEqual(before.slice(0, 12));
+    const balance = replayBalance(before, { 13: round2(before[12].payment - 100) });
+    expect(rows[13]).toEqual(reopenRow(14, balance));
+    expect(value.payoffAmount).toBe(rows[13].payment);
+    expect(value).not.toHaveProperty('changedPayment');
+    expect(sumPrincipal(rows)).toBe(120000); // AC-S3-6: j = N (the last paid row)
+  });
+
+  test.each(VARIANTS)('AC-S3-7 (%s): an earlier-row correction keeps rows j+1..N historical; row N+1 = independent replay', (_label, x) => {
+    const plan = fullyPaid(x);
+    const before = plan.schedule as Row[];
+    const value = correct(plan, 6, -1000, x);
+    const rows = value.schedule as Row[];
+    expect(rows).toHaveLength(13);
+    expect(rows.slice(0, 5)).toEqual(before.slice(0, 5));
+    expect(rows[5]).toMatchObject({ no: 6, paid: true, payment: round2(before[5].payment - 1000) });
+    expect(rows.slice(6, 12)).toEqual(before.slice(6, 12)); // fix1 §(a): later paid splits stay as recorded
+    const balance = replayBalance(before, { 6: round2(before[5].payment - 1000) });
+    expect(balance).toBeGreaterThan(1000); // the 1000 plus six months of interest on it
+    expect(rows[12]).toEqual(reopenRow(13, balance));
+    expect(value.payoffAmount).toBe(rows[12].payment);
+    // no Σprincipal assertion: with j < N and rate > 0 it differs from totalPrice by design (AC-S3-6 scope)
+  });
+
+  describe.each(VARIANTS)('AC-S3-8 follow-on actions on the reopened row N+1 (%s)', (_label, x) => {
+    const reopenedPlan = (): TestPlan => {
+      const plan = fullyPaid(x);
+      return { ...merge(plan, correct(plan, 12, -500, x)), ...(x === null ? {} : { monthlyPaymentOverride: x }) };
+    };
+
+    test('(a) recordLoanPayment accepts only the exact payoff and completes the loan', () => {
+      const reopened = reopenedPlan();
+      const payoff = getLoanPayoffAmount(reopened);
+      expect(payoff).toBe(502.5);
+      expect(recordLoanPayment(reopened, 13, round2(payoff - 0.01), 'lpe_13', AT)).toEqual({ ok: false, reason: 'amount_below_scheduled' });
+      expect(recordLoanPayment(reopened, 13, round2(payoff + 0.01), 'lpe_13', AT)).toEqual({ ok: false, reason: 'amount_exceeds_payoff' });
+      const paid = recordLoanPayment(reopened, 13, payoff, 'lpe_13', AT);
+      expect(paid.ok).toBe(true);
+      if (!paid.ok) return;
+      expect(paid.value.schedule).toHaveLength(13);
+      expect(paid.value.schedule.every(row => row.paid === true)).toBe(true);
+      expect(paid.value.payoffAmount).toBe(0);
+      expect(getLoanPayoffAmount(merge(reopened, paid.value))).toBe(0);
+    });
+
+    test('(b) a future edit of row N+1 below the payoff is last_installment_must_payoff', () => {
+      const reopened = reopenedPlan();
+      const payoff = getLoanPayoffAmount(reopened);
+      expect(editFutureLoanInstallment(reopened, 13, payoff - 1)).toEqual({ ok: false, reason: 'last_installment_must_payoff' });
+      expect(editFutureLoanInstallmentWithOverride(reopened, 13, payoff - 1, x))
+        .toEqual({ ok: false, reason: 'last_installment_must_payoff' });
+    });
+
+    test('(c) override set / clear on one unpaid row are last_installment_must_payoff', () => {
+      const reopened = reopenedPlan();
+      expect(setLoanPaymentOverride(reopened, 8000)).toEqual({ ok: false, reason: 'last_installment_must_payoff' });
+      expect(clearLoanPaymentOverride(reopened)).toEqual({ ok: false, reason: 'last_installment_must_payoff' });
+    });
+
+    test('(d) a further correction of row N with row N+1 unpaid re-amortizes row N+1 only; no growth', () => {
+      const reopened = reopenedPlan();
+      const before = reopened.schedule as Row[];
+      const value = correct(reopened, 12, -100, x, 'lpc_2');
+      const rows = value.schedule as Row[];
+      expect(rows).toHaveLength(13);
+      expect(rows.slice(0, 11)).toEqual(before.slice(0, 11));
+      expect(rows[11]).toMatchObject({ no: 12, paid: true, payment: round2(before[11].payment - 100) });
+      const balance = replayBalance(before.slice(0, 12), { 12: round2(before[11].payment - 100) });
+      expect(balance).toBe(600);
+      expect(rows[12]).toEqual(reopenRow(13, balance));
+      expect(value).not.toHaveProperty('changedPayment');
+    });
+
+    test('(e) a rate revision from k = N+1 is ok and keeps N+1 rows', () => {
+      const reopened = reopenedPlan();
+      const before = reopened.schedule as Row[];
+      const result = reviseLoanRateWithOverride(
+        reopened as TestPlan & { totalPrice: number; schedule: Row[] },
+        { fromInstallmentNo: 13, effectiveMonth: '2028-01', previousRate: 6, newRate: 9 },
+        x
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.schedule).toHaveLength(13);
+      expect(result.schedule.slice(0, 12)).toEqual(before.slice(0, 12));
+      expect(result.schedule[12]).toMatchObject({ no: 13, dueMonth: '2028-01', principal: 500, interest: 3.75, payment: 503.75 });
+    });
   });
 });
