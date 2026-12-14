@@ -380,12 +380,23 @@ test('custom installment: the trigger opens the dialog with cardType; save close
   expect(dialog).toHaveAttribute('data-card-type', 'home_loan');
 
   const plansCallsBefore = jest.mocked(creditCardAPI.getPlans).mock.calls.length;
+  const cardsCallsBefore = jest.mocked(creditCardAPI.getCards).mock.calls.length;
+  // Hold the refetch open so the in-flight state is observable: a silent reload keeps the detail on screen.
+  let resolvePlans: (value: unknown) => void = () => {};
+  jest.mocked(creditCardAPI.getPlans).mockImplementationOnce(() => new Promise(resolve => { resolvePlans = resolve; }) as never);
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'save-override' })); });
 
   expect(screen.queryByTestId('override-dialog')).toBeNull();
   expect(showToast).toHaveBeenCalledTimes(1);
   expect(showToast).toHaveBeenCalledWith('บันทึกค่างวดแล้ว · 8,000.00 ฿ ต่องวด');
   expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBeGreaterThan(plansCallsBefore);
+  expect(jest.mocked(creditCardAPI.getCards).mock.calls.length).toBeGreaterThan(cardsCallsBefore);
+  // S-1 silent reload: while the refetch is pending the same override block stays mounted and no loading
+  // status replaces the detail
+  expect(screen.getByTestId('loan-override-block')).toBe(block);
+  expect(screen.queryByRole('status')).toBeNull();
+  await act(async () => { resolvePlans({ plans: [loanPlanBefore] }); });
+  expect(screen.getByTestId('loan-override-block')).toBe(block);
   await waitFor(() => expect(document.activeElement).toHaveAttribute('data-loan-override-trigger'));
 });
 
@@ -396,17 +407,22 @@ test('custom installment: clearing toasts the calculated-payment message; closin
   const block = await screen.findByTestId('loan-override-block');
 
   const plansCallsBefore = jest.mocked(creditCardAPI.getPlans).mock.calls.length;
+  const cardsCallsBefore = jest.mocked(creditCardAPI.getCards).mock.calls.length;
   fireEvent.click(within(block).getByRole('button', { name: 'ตั้งค่างวดเอง' }));
   fireEvent.click(screen.getByRole('button', { name: 'close-override' }));
   expect(screen.queryByTestId('override-dialog')).toBeNull();
   expect(showToast).not.toHaveBeenCalled();
   expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBe(plansCallsBefore);
+  expect(jest.mocked(creditCardAPI.getCards).mock.calls.length).toBe(cardsCallsBefore);
 
   fireEvent.click(within(block).getByRole('button', { name: 'ตั้งค่างวดเอง' }));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'clear-override' })); });
   expect(screen.queryByTestId('override-dialog')).toBeNull();
   expect(showToast).toHaveBeenCalledWith('กลับไปใช้ค่างวดที่ระบบคำนวณแล้ว');
   expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBeGreaterThan(plansCallsBefore);
+  expect(jest.mocked(creditCardAPI.getCards).mock.calls.length).toBeGreaterThan(cardsCallsBefore);
+  expect(screen.getByTestId('loan-override-block')).toBe(block);
+  await waitFor(() => expect(document.activeElement).toHaveAttribute('data-loan-override-trigger'));
 });
 
 test('AC-LFS-07: editing a loan opens LoanForm with its live installment schedule', async () => {

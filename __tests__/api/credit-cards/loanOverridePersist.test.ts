@@ -240,6 +240,48 @@ describe.each<Mode>(['json', 'mongo'])('persisted monthlyPaymentOverride — %s 
     expect(await auditEvents()).toHaveLength(1);
   });
 
+  // --- S-3 / AC-S3-9: correction that reopens a COMPLETED full-term loan ----------------------------
+
+  it.each([['no X', false], ['stored X', true]] as const)(
+    'AC-S3-9 (%s): correction on a completed full-term loan stores N+1 rows, status ongoing, months unchanged',
+    async (_label, withX) => {
+      let plan: Row = withX ? storedPlan() : { ...storedPlan({ field: false }), schedule: buildSchedule(INPUT).schedule };
+      for (let no = 1; no <= 12; no += 1) {
+        const result = recordLoanPayment(plan, no, plan.schedule[no - 1].payment, `lpe_${no}`, '2027-01-05T00:00:00.000Z');
+        if (!result.ok) throw new Error(result.reason);
+        plan = { ...plan, schedule: result.value.schedule, loanPaymentEvents: result.value.loanPaymentEvents };
+      }
+      plan = { ...plan, status: 'completed' };
+      expect(plan.schedule).toHaveLength(12);
+      await seed({ plans: [plan] });
+      await clearAudit();
+
+      const res = await adjust({ action: 'correction', planId: PLAN_ID, installmentNo: 12, delta: -500 });
+      expect(res.status).toBe(200);
+      const stored = await readPlan();
+      const rows = stored.schedule as Row[];
+      expect(rows).toHaveLength(13);
+      expect(rows.slice(0, 11)).toEqual(plan.schedule.slice(0, 11));
+      expect(rows[11]).toMatchObject({ no: 12, paid: true, payment: round2(plan.schedule[11].payment - 500) });
+      // 500 reopened + one month's interest at 6% / 12, on the month after the term
+      expect(rows[12]).toEqual({
+        no: 13, dueMonth: '2028-01', payment: 502.5, principal: 500, interest: 2.5, paid: false, paidAt: null, paidSource: null
+      });
+      expect(stored.status).toBe('ongoing');
+      expect(stored.months).toBe(12);
+      expect(stored).not.toHaveProperty('changedPayment');
+      if (withX) expect(stored.monthlyPaymentOverride).toBe(X);
+      else expect(stored).not.toHaveProperty('monthlyPaymentOverride');
+      expect(res.body.plan).toMatchObject({
+        status: 'ongoing',
+        installmentsPaid: 12,
+        installmentsRemaining: 1,
+        nextUnpaid: { no: 13, dueMonth: '2028-01', payment: 502.5 }
+      });
+      expect(await auditEvents()).toHaveLength(1);
+    }
+  );
+
   // --- AC-B-5 / AC-B-8: correction and payment -----------------------------------------------------
 
   it('AC-B-5: correction with an unpaid tail re-applies X and writes no changedPayment', async () => {

@@ -88,7 +88,7 @@ export function resolveLoanPaymentOverride(
   return inferred === null ? null : { amount: inferred, source: 'inferred' };
 }
 
-/** = max(schedule.length, months): กฎเดียวกับ correctLoanPayment ตอนไม่มีงวดค้างต่อท้าย (OQ-B1 = option B) */
+/** = max(schedule.length, months): ปลายระยะที่ set/clear ใช้ (OQ-B1 = option B) — correctLoanPayment ตอนไม่มีงวดค้างใช้ max(length, months, lastPaidIndex + 2) ซึ่งต่างจากนี้เฉพาะเมื่อชำระครบทุกแถวแล้ว (set/clear ปฏิเสธกรณีนั้นอยู่แล้ว) */
 export function getLoanOverrideTermEnd(plan: LoanMathPlan): number {
   const length = Array.isArray(plan.schedule) ? plan.schedule.length : 0;
   const months = Number(plan.months);
