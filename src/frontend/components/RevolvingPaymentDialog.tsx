@@ -47,6 +47,7 @@ export default function RevolvingPaymentDialog({ open, mode, cardId, cardName, m
   const [basisState, setBasisState] = useState<BasisState>({ status: 'loading' });
   const [saving, setSaving] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
+  const [focusRequest, setFocusRequest] = useState<{ target: 'paymentAmount' | 'paymentDate' | 'form' | null } | null>(null);
   const savingRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const amountRef = useRef<HTMLInputElement | null>(null);
@@ -117,6 +118,10 @@ export default function RevolvingPaymentDialog({ open, mode, cardId, cardName, m
     else if (target === 'paymentDate') dateRef.current?.focus();
   }, []);
 
+  useEffect(() => {
+    if (focusRequest) focusField(focusRequest.target);
+  }, [focusRequest, focusField]);
+
   if (!open) return null;
 
   const close = () => { if (!savingRef.current) onClose(); };
@@ -143,7 +148,9 @@ export default function RevolvingPaymentDialog({ open, mode, cardId, cardName, m
         onClose();
         return;
       }
-      focusField(draft.applyServerOutcome(outcome));
+      // ห้าม focus ตรงนี้: setSaving(false) ยังไม่ commit ช่องยัง disabled อยู่ → focus() เป็น no-op เงียบ ๆ
+      // ขอโฟกัสผ่าน state แล้วให้ effect ด้านล่างทำหลัง render ที่ปลด disabled แล้ว
+      setFocusRequest({ target: draft.applyServerOutcome(outcome) });
     } catch {
       savingRef.current = false;
       setSaving(false);

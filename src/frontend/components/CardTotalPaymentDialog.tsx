@@ -37,6 +37,7 @@ export default function CardTotalPaymentDialog({ row, paid, busy, basisSource, o
   const [action, setAction] = useState<CardTotalPaymentAction>('full');
   const [basisState, setBasisState] = useState<BasisState>({ status: 'idle' });
   const [reloadTick, setReloadTick] = useState(0);
+  const [focusRequest, setFocusRequest] = useState<{ target: string | null } | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const amountRef = useRef<HTMLInputElement | null>(null);
@@ -104,10 +105,15 @@ export default function CardTotalPaymentDialog({ row, paid, busy, basisSource, o
       paymentDate: draft.date
     });
     if (!outcome || outcome.ok || outcome.kind === 'closed') return;
-    const target = draft.applyServerOutcome(outcome);
-    if (target === 'paymentAmount') amountRef.current?.focus();
-    else if (target === 'paymentDate') dateRef.current?.focus();
+    // focus หลัง render: ตอนนี้ busy ของ parent อาจยังไม่ถูกปลด ช่องยัง disabled → focus() ทันทีจะเป็น no-op
+    setFocusRequest({ target: draft.applyServerOutcome(outcome) });
   };
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.target === 'paymentAmount') amountRef.current?.focus();
+    else if (focusRequest.target === 'paymentDate') dateRef.current?.focus();
+  }, [focusRequest]);
 
   return <div className="fixed inset-0 z-[120] flex items-center justify-center bg-scrim p-space-4">
     <div ref={dialogRef} role={paid ? 'dialog' : 'alertdialog'} aria-modal="true" aria-label={paid ? `ชำระ ${row.name}` : 'ยกเลิกการชำระทั้งหมดของบัตรนี้?'}

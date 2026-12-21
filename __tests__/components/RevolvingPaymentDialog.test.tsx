@@ -120,7 +120,8 @@ describe('RevolvingPaymentDialog', () => {
     const date = screen.getByLabelText('วันที่ชำระ');
     await waitFor(() => expect(date).toHaveAttribute('aria-invalid', 'true'));
     expect(onClose).not.toHaveBeenCalled();
-    expect(date).toHaveFocus();
+    // โฟกัสย้ายหลัง state error หนึ่งจังหวะ — รอแทนการเช็คทันที (กัน race เมื่อเครื่องโหลดหนัก)
+    await waitFor(() => expect(date).toHaveFocus());
   });
 
   it('AC-PP-UX-6 a server form error (no field) is announced as an alert', async () => {

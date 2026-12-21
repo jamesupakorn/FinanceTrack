@@ -229,13 +229,15 @@ describe.each(['json', 'mongo'] as const)('card-total partial payment (%s)', mod
     expect(cycle).not.toHaveProperty('paymentDate');
   });
 
-  it('loan-card regression (R3, PP before P-1): ccr_ on a loan card still pays installments exactly as before', async () => {
-    // After P-1 (fix/loan-tail-replay-balance) merges, this becomes 409 loan_payment_immutable (loan guard runs first).
+  it('loan-card regression (R3, P-1 merged): ccr_ on a loan card is 409 loan_payment_immutable and writes nothing', async () => {
+    // P-1's loan guard runs before every PP check (H-5): no needs_choice / invalid_payment / undo_required for loan cards.
     await seed({ cards: [{ ...card, cardType: 'personal_loan', creditLimit: 0 }], spendItems: [] });
+    const before = await rawData();
     const result = await pay({ paymentAction: 'partial', paymentAmount: 5000, paymentDate: open.today });
-    expect(result.status).toBe(200);
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ error: 'loan_payment_immutable' });
     const data = await rawData();
-    expect(data.plans[0].schedule[0].paid).toBe(true);
+    expect(data.plans[0].schedule[0].paid).toBe(before.plans[0].schedule[0].paid);
     expect(data.cycles).toEqual([]);
   });
 });
