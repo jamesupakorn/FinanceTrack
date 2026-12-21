@@ -306,10 +306,146 @@ function withPlanProjection(
   return scheduleTotals(projected, events);
 }
 
-export function getLoanPayoffAmount(plan: LoanMathPlan): number {
+/**
+ * P-1 R-8: payoff of the no-X reconciled view — the R-12 restore first, then (when the unpaid tail drifts from
+ * the replayed balance) the payoff of the re-levelled tail, i.e. B(f) + its interest, the same limit
+ * recordLoanPayment enforces. Otherwise the stored formula, unchanged. Same figure for a stored, a projected
+ * and a working plan. Never persisted.
+ */
+export function getLoanPayoffAmount(input: LoanMathPlan): number {
+  const restored = restoreLoanRowsFromPaymentEvents(input);
+  const plan: LoanMathPlan = restored.restored ? { ...input, schedule: restored.value.schedule } : input;
+  const level = relevelDriftingLoanTail(plan);
+  if (level && getLoanUnpaidTailDrift({ ...plan, schedule: level.value.schedule }) === 0) {
+    return level.value.payoffAmount;
+  }
   const normalized = normalisePlan(plan);
   if (typeof normalized === 'string') return 0;
   return scheduleTotals(normalized.schedule, normalized.events).payoffAmount;
+}
+
+/**
+ * P-1 R-1: balance before row `installmentNo` replayed from the actual payment history (paid rows at their net
+ * paid amount, unpaid rows before it at their stored payment — the editFutureLoanInstallment / closeScheduleAtRow
+ * convention). `installmentNo` may be N+1 (balance after the last row). No new math.
+ */
+export function getLoanReplayBalanceBefore(
+  input: LoanMathPlan,
+  installmentNo: number
+): { ok: true; balance: number } | { ok: false; reason: LoanMathFailure } {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return { ok: false, reason: plan };
+  if (!Number.isInteger(installmentNo) || installmentNo < 1 || installmentNo > plan.schedule.length + 1) {
+    return { ok: false, reason: 'installment_not_found' };
+  }
+  const replayed = replayThrough(plan, installmentNo - 2, true);
+  if (typeof replayed === 'string') return { ok: false, reason: replayed };
+  return { ok: true, balance: replayed.balance };
+}
+
+type UnpaidTailState = { firstIndex: number; balance: number; drift: number };
+
+/** R-2 core on an already-normalised plan — null for every "not applicable" case listed in R-2 */
+function unpaidTailState(input: LoanMathPlan, plan: NormalizedPlan): UnpaidTailState | null {
+  // absent fields count as effective (today's loan math treats them so); an explicit other method is not reconciled
+  if (typeof input.interestMode === 'string' && input.interestMode !== 'calculated') return null;
+  if (typeof input.calcMethod === 'string' && input.calcMethod !== 'effective') return null;
+  const firstIndex = plan.schedule.findIndex(row => row.paid !== true);
+  if (firstIndex === -1) return null;
+  if (plan.schedule.slice(firstIndex + 1).some(row => row.paid === true)) return null;
+  const replayed = replayThrough(plan, firstIndex - 1, true);
+  if (typeof replayed === 'string') return null;
+  const unpaidPrincipal = plan.schedule.slice(firstIndex).reduce((sum, row) => sum + row.principal, 0);
+  const drift = round2(unpaidPrincipal - replayed.balance);
+  // `|| 0` only folds -0 into 0 (Object.is-stable for callers); every other value is returned as is
+  return { firstIndex, balance: replayed.balance, drift: drift || 0 };
+}
+
+/**
+ * P-1 R-2: round2(Σ principal of the unpaid rows f..N − B(f)). A plan "needs reconcile" iff the result is
+ * neither null nor 0 — compare with `!== 0`, never with a tolerance (round-2 decision 1). A plan with no
+ * correction event is expected to return exactly 0.
+ */
+export function getLoanUnpaidTailDrift(input: LoanMathPlan): number | null {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return null;
+  return unpaidTailState(input, plan)?.drift ?? null;
+}
+
+/**
+ * The no-X core of the P-1 reconcile (R-3 steps 1-2), shared by reconcileLoanUnpaidTail (loanPaymentOverride.ts)
+ * and getLoanPayoffAmount so there is one copy (N-2): null unless the tail drifts and B(f) > 0, else the level
+ * re-amortization of rows f..N from B(f) (relevelLoanTail, same row count, rows < f as stored). The R-3 step 4a
+ * post-check is the caller's, because it applies to the final (X re-applied) result.
+ */
+export function relevelDriftingLoanTail(input: LoanMathPlan): { fromNo: number; value: LoanMathSuccess } | null {
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return null;
+  const state = unpaidTailState(input, plan);
+  if (!state || state.drift === 0 || state.balance <= 0) return null;
+  const fromNo = state.firstIndex + 1;
+  const base = relevelLoanTail(input, fromNo, plan.schedule.length);
+  return base.ok ? { fromNo, value: base.value } : null;
+}
+
+/**
+ * P-1 R-12: restores loan rows un-paid by the O-3 card-total bug (a row with `paid !== true` that has exactly one
+ * `kind: 'payment'` event for its number). Restored row: paid, `paidAt` = the event's recordedAt, paidSource
+ * 'loan_payment'; its stored split is kept when its stored payment equals the net paid amount, otherwise the split
+ * comes from one replay over the restored plan. All-or-nothing per plan — `{ restored: false }` (plan left as
+ * stored) when: no damaged row (O(N+E) fast path before any normalise), normalise fails, a damaged row has more
+ * than one payment event, a non-positive net amount or an event dueMonth that differs from the row, an unpaid row
+ * remains before the last restored row, or the replay fails. `status` is composed by the callers. No changedPayment.
+ */
+export function restoreLoanRowsFromPaymentEvents(
+  input: LoanMathPlan
+): { restored: false } | { restored: true; value: LoanMathSuccess } {
+  const notRestored = { restored: false } as const;
+  const rawEvents = input.loanPaymentEvents;
+  const rawSchedule = input.schedule;
+  if (!Array.isArray(rawEvents) || !rawEvents.length || !Array.isArray(rawSchedule)) return notRestored;
+  const eventRows = new Set<number>();
+  for (const raw of rawEvents) {
+    if (isRecord(raw) && raw.kind === 'payment') eventRows.add(Number(raw.installmentNo));
+  }
+  if (!eventRows.size) return notRestored;
+  const damaged = rawSchedule.some(row => isRecord(row) && row.paid !== true && eventRows.has(Number(row.no)));
+  if (!damaged) return notRestored;
+
+  const plan = normalisePlan(input);
+  if (typeof plan === 'string') return notRestored;
+  const schedule: LoanScheduleRow[] = [];
+  const replaySplitRows = new Set<number>();
+  let lastRestoredIndex = -1;
+  for (let index = 0; index < plan.schedule.length; index += 1) {
+    const row = plan.schedule[index];
+    const payments = row.paid === true
+      ? []
+      : plan.events.filter(event => event.kind === 'payment' && event.installmentNo === row.no);
+    if (!payments.length) {
+      schedule.push(row);
+      continue;
+    }
+    const payment = payments[0];
+    if (payments.length > 1 || payment.kind !== 'payment' || payment.dueMonth !== row.dueMonth) return notRestored;
+    const net = paymentForRow(plan, row);
+    if (net === null) return notRestored;
+    if (round2(row.payment) !== net) replaySplitRows.add(row.no);
+    schedule.push({ ...row, paid: true, paidAt: payment.recordedAt, paidSource: 'loan_payment' });
+    lastRestoredIndex = index;
+  }
+  if (lastRestoredIndex === -1) return notRestored;
+  // a no-event unpaid row before a restored row would be replayed as 0 paid — leave the plan as stored
+  if (schedule.slice(0, lastRestoredIndex).some(row => row.paid !== true)) return notRestored;
+
+  const restoredPlan: NormalizedPlan = { ...plan, schedule };
+  const lastPaidIndex = schedule.reduce((last, row, rowIndex) => row.paid === true ? rowIndex : last, -1);
+  const replayed = replayThrough(restoredPlan, lastPaidIndex, false);
+  if (typeof replayed === 'string') return notRestored;
+  const restoredSchedule = schedule.map(row => (
+    replaySplitRows.has(row.no) ? (replayed.paidRows.get(row.no) ?? row) : row
+  ));
+  return { restored: true, value: withPlanProjection(restoredPlan, restoredSchedule, plan.events) };
 }
 
 export function recordLoanPayment(
@@ -389,8 +525,16 @@ export function recordLoanPayment(
       schedule = [...prefix, ...tail];
     }
   }
-  const paidRows = replayed.paidRows;
-  return { ok: true, value: { ...withPlanProjection(nextPlan, schedule, events, paidRows), changedPayment: actual } };
+  // P-1 R-6: the paid row was the last row but the replay still owes a balance — never drop it silently.
+  // Exactly one extra row N+1 (same shape as the S-3 reopen row in correctLoanPayment); `months` is not changed.
+  if (balance > 0 && !schedule.some(row => row.paid !== true)) {
+    const totalRows = nextPlan.schedule.length;
+    schedule = [...schedule, ...amortizeTail(nextPlan, makeTailSlots(nextPlan, totalRows + 1, totalRows + 1), balance)];
+  }
+  // P-1 R-7 (O-1): rows paid before this payment are returned exactly as stored — only the newly paid row
+  // carries the replay split (`paymentRow`, equal to replayed.paidRows.get(target.no) since every earlier
+  // row is paid). `replayed` above still validates the history exactly as before.
+  return { ok: true, value: { ...withPlanProjection(nextPlan, schedule, events), changedPayment: actual } };
 }
 
 export function correctLoanPayment(

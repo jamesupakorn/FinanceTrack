@@ -18,7 +18,8 @@ import {
   correctLoanPaymentWithOverride,
   editFutureLoanInstallmentWithOverride,
   resolveLoanPaymentOverride,
-  setLoanPaymentOverride
+  setLoanPaymentOverride,
+  withReconciledLoanTail
 } from '../../../src/shared/utils/loanPaymentOverride';
 
 type Action = 'payment' | 'correction' | 'future_edit' | 'override_set' | 'override_clear';
@@ -116,6 +117,9 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
     // resolved inside the callback so a retried transaction re-resolves against the fresh document
     const resolved = resolveLoanPaymentOverride(existing, card.cardType);
     const override = resolved?.amount ?? null;
+    // P-1 R-5: every action runs on the working plan (R-12 restore → R-3 reconcile) — the plan the user is shown
+    // by the read projection. Same reference as `existing` when nothing drifts or needs restoring.
+    const working = withReconciledLoanTail(existing, override);
 
     if (action === 'override_clear' && !resolved) {
       failure = { status: 409, body: { error: OVERRIDE_NOT_SET } };
@@ -125,7 +129,7 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
     let result: LoanMathResult;
     if (action === 'payment') {
       result = recordLoanPayment(
-        existing,
+        working,
         installmentNo,
         req.body?.amount,
         eventId('lpe'),
@@ -133,7 +137,7 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
       );
     } else if (action === 'correction') {
       result = correctLoanPaymentWithOverride(
-        existing,
+        working,
         installmentNo,
         req.body?.delta,
         eventId('lpc'),
@@ -143,22 +147,22 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
       );
     } else if (action === 'future_edit') {
       result = editFutureLoanInstallmentWithOverride(
-        existing,
+        working,
         installmentNo,
         req.body?.payment,
         override
       );
     } else if (action === 'override_set') {
-      result = setLoanPaymentOverride(existing, req.body?.payment);
+      result = setLoanPaymentOverride(working, req.body?.payment);
     } else {
-      result = clearLoanPaymentOverride(existing);
+      result = clearLoanPaymentOverride(working);
     }
     if (!result.ok) {
       failure = {
         status: loanMathFailureStatus(result.reason),
         body: {
           error: result.reason,
-          ...(action === 'payment' ? { payoffAmount: getLoanPayoffAmount(existing) } : {})
+          ...(action === 'payment' ? { payoffAmount: getLoanPayoffAmount(working) } : {})
         }
       };
       return data;

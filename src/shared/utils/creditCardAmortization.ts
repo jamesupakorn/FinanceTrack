@@ -212,10 +212,18 @@ export function findRevisionInstallmentNo(
  * ปรับอัตราดอกเบี้ยสินเชื่อตั้งแต่งวด fromInstallmentNo เป็นต้นไป (spec loan-installments §I-3)
  * งวดก่อนหน้า k คงค่าเดิมทุก field · ส่วนท้ายคำนวณใหม่ด้วย buildEffectiveSchedule จากเงินต้นคงเหลือ
  * monthlyPayment = ค่างวดแรกของส่วนท้ายใหม่ · pure function ไม่แก้ไข plan ที่ส่งเข้ามา
+ *
+ * openingBalance (P-1 R-4): ยอดคงเหลือก่อนงวด k ที่ replay จากประวัติการชำระจริง — เมื่อส่งมาจะใช้แทน
+ * totalPrice − Σ principal ของงวดก่อน k · สินเชื่อต้องเรียกผ่าน reviseLoanRateWithOverride (loanPaymentOverride.ts)
+ * ซึ่งส่งค่านี้เสมอ · ไม่ส่ง = พฤติกรรมเดิมทุก byte (ผู้เรียกตรงใน test)
  */
 export function reviseEffectiveScheduleTail<Row extends RevisableScheduleRow>(
   plan: { totalPrice: number | string; schedule: readonly Row[] },
-  { fromInstallmentNo, annualRate }: { fromInstallmentNo: number; annualRate: number | string }
+  { fromInstallmentNo, annualRate, openingBalance }: {
+    fromInstallmentNo: number;
+    annualRate: number | string;
+    openingBalance?: number;
+  }
 ): ReviseTailResult<Row> {
   const rows = plan.schedule;
   const k = fromInstallmentNo;
@@ -227,8 +235,9 @@ export function reviseEffectiveScheduleTail<Row extends RevisableScheduleRow>(
   }
 
   const head = rows.slice(0, k - 1);
-  const paidPrincipal = head.reduce((sum, row) => sum + row.principal, 0);
-  const balance = round2(round2(plan.totalPrice) - paidPrincipal);
+  const balance = openingBalance !== undefined
+    ? round2(openingBalance)
+    : round2(round2(plan.totalPrice) - head.reduce((sum, row) => sum + row.principal, 0));
   if (balance <= 0) {
     return { ok: false, reason: 'no_balance' };
   }

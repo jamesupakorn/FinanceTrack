@@ -34,7 +34,12 @@ import {
 } from '../../../src/shared/utils/creditCardUtils';
 import { createLoanPlan } from '../../../src/shared/utils/backend/loanPlanFactory';
 import { withAudit } from '../../../lib/auditedMutation';
-import { applyLoanMonthlyPaymentOverride } from '../../../src/shared/utils/loanPaymentMath';
+import {
+  applyLoanMonthlyPaymentOverride,
+  restoreLoanRowsFromPaymentEvents,
+  type LoanMathPlan
+} from '../../../src/shared/utils/loanPaymentMath';
+import { projectLoanPlanForRead } from '../../../src/shared/utils/loanPaymentOverride';
 import { loanMathFailureStatus } from '../../../src/shared/utils/backend/loanMathFailureStatus';
 
 const FINANCIAL_PATCH_FIELDS = [
@@ -55,6 +60,16 @@ function generatePlanId() {
 function countPaidInstallments(plan: CreditPlan) {
   const schedule = Array.isArray(plan?.schedule) ? plan.schedule : [];
   return schedule.filter(row => row?.paid === true).length;
+}
+
+/**
+ * P-1 R-12: paid-row write guards (PUT financial, DELETE mode 'delete') count rows un-paid by the O-3 bug as paid,
+ * so a plan whose payment history the read view restores can't be rebuilt (composePlan drops loanPaymentEvents) or
+ * hard-deleted. Plans without payment events are a no-op.
+ */
+function countPaidInstallmentsRestored(plan: CreditPlan) {
+  const restored = restoreLoanRowsFromPaymentEvents(plan as LoanMathPlan);
+  return countPaidInstallments(restored.restored ? { ...plan, schedule: restored.value.schedule } : plan);
 }
 
 function countRateRevisions(plan: CreditPlan) {
@@ -298,6 +313,10 @@ async function handlePut(req: NextApiRequest, res: NextApiResponse, userId: stri
   const touchesFinancials = FINANCIAL_PATCH_FIELDS.some(field => patch[field] !== undefined) || overridePresent;
   let savedPlan: CreditPlan | null = null;
   let failure: { status: number; body: Record<string, unknown> } | null = null;
+  // itemName-only: the response echoes the stored plan captured inside the updater, so it gets the read
+  // projection explicitly (P-1 R-9) — only itemName/updatedAt are persisted
+  let projectForResponse = false;
+  let responseCardType: unknown;
 
   await updateUserCreditData(userId, (data) => {
     const index = data.plans.findIndex(plan => plan?.id === planId);
@@ -315,6 +334,8 @@ async function handlePut(req: NextApiRequest, res: NextApiResponse, userId: stri
         return data;
       }
       savedPlan = { ...existing, itemName, updatedAt: now };
+      projectForResponse = true;
+      responseCardType = data.cards.find(item => item?.id === existing.cardId)?.cardType;
       const plans = [...data.plans];
       plans[index] = savedPlan;
       return { ...data, plans };
@@ -326,8 +347,8 @@ async function handlePut(req: NextApiRequest, res: NextApiResponse, userId: stri
       return data;
     }
 
-    // แผนที่มีงวดชำระแล้วถือว่าแก้ตัวเลขไม่ได้ (BR-CC-006)
-    const installmentsPaid = countPaidInstallments(existing);
+    // แผนที่มีงวดชำระแล้วถือว่าแก้ตัวเลขไม่ได้ (BR-CC-006) — นับงวดที่ restore ได้ด้วย (P-1 R-12)
+    const installmentsPaid = countPaidInstallmentsRestored(existing);
     if (installmentsPaid > 0) {
       failure = { status: 409, body: { error: 'plan has paid installments', installmentsPaid } };
       return data;
@@ -382,7 +403,8 @@ async function handlePut(req: NextApiRequest, res: NextApiResponse, userId: stri
   const failureResponse = failure as { status: number; body: Record<string, unknown> } | null;
   if (failureResponse) return res.status(failureResponse.status).json(failureResponse.body);
   if (!savedPlan) throw new Error('Plan update completed without a saved plan');
-  return res.status(200).json({ success: true, plan: summarisePlan(savedPlan) });
+  const responsePlan = projectForResponse ? projectLoanPlanForRead(savedPlan, responseCardType) : savedPlan;
+  return res.status(200).json({ success: true, plan: summarisePlan(responsePlan) });
 }
 
 async function handlePatch(req: NextApiRequest, res: NextApiResponse, userId: string) {
@@ -470,11 +492,12 @@ async function handleDelete(req: NextApiRequest, res: NextApiResponse, userId: s
     const existing = data.plans[index];
 
     if (mode === 'delete') {
-      // ลบถาวรได้เฉพาะแผนที่ยังไม่เคยชำระงวดใดเลย (BR-CC-010)
-      if (countPaidInstallments(existing) > 0) {
+      // ลบถาวรได้เฉพาะแผนที่ยังไม่เคยชำระงวดใดเลย (BR-CC-010) — นับงวดที่ restore ได้ด้วย (P-1 R-12)
+      const installmentsPaid = countPaidInstallmentsRestored(existing);
+      if (installmentsPaid > 0) {
         failure = {
           status: 409,
-          body: { error: 'plan has paid installments — cancel it instead', installmentsPaid: countPaidInstallments(existing) }
+          body: { error: 'plan has paid installments — cancel it instead', installmentsPaid }
         };
         return data;
       }
