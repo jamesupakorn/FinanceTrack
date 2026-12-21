@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import ExpenseCalendar from '../../src/frontend/components/ExpenseCalendar';
-import ExpenseCalendarModal, { RevolvingConfirmDialog } from '../../src/frontend/components/ExpenseCalendarModal';
+import ExpenseCalendarModal from '../../src/frontend/components/ExpenseCalendarModal';
 
 // Only the API clients are mocked (the modal loads through them); everything else is real.
 jest.mock('../../src/shared/utils/frontend/apiUtils', () => ({
@@ -160,13 +160,5 @@ describe('overlay layering above the mobile nav', () => {
   it('puts the calendar modal backdrop at z-[110]', () => {
     const { container } = render(<ExpenseCalendarModal open onClose={jest.fn()} />);
     expect(container.firstChild).toHaveClass('z-[110]');
-  });
-
-  it('puts the confirm dialog backdrop at z-[120] with surface-3 panel', () => {
-    const { container } = render(
-      <RevolvingConfirmDialog open dialogRef={{ current: null }} busy={false} cardName="บัตร A" onConfirm={jest.fn()} />
-    );
-    expect(container.firstChild).toHaveClass('z-[120]');
-    expect(screen.getByRole('alertdialog')).toHaveClass('bg-surface-3');
   });
 });

@@ -32,7 +32,7 @@ import { parseCreditFocusKey, revolvingFocusKey } from '../../shared/utils/front
 import type { CreditSpendItem } from '../../shared/utils/frontend/apiUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { BP } from '../../shared/utils/frontend/breakpoints';
-import { useRevolvingCycle, type ConfirmMinimumHandler } from '../../shared/utils/frontend/useRevolvingCycle';
+import { useRevolvingCycle } from '../../shared/utils/frontend/useRevolvingCycle';
 import { Icons } from './Icons';
 import type { LoanInstallmentAction } from './LoanInstallmentActionDialog';
 import RevolvingBalanceSection from './RevolvingBalanceSection';
@@ -148,7 +148,6 @@ interface CreditCardDetailProps {
   onEditPaymentOverride?: PlanAction;
   onToggleInstallment?: InstallmentAction;
   onLoanAction?: LoanActionHandler;
-  onConfirmMinimum?: ConfirmMinimumHandler;
   onRevolvingChanged?: () => void;
   /** เพิ่มทุกครั้งที่บันทึกรายจ่ายธรรมดาสำเร็จ — ให้โหลดยอด/รายการจากเซิร์ฟเวอร์ใหม่ (ไม่คำนวณฝั่ง client) */
   spendRefreshKey?: number;
@@ -492,7 +491,6 @@ export default function CreditCardDetail({
   onEditPaymentOverride,
   onToggleInstallment,
   onLoanAction,
-  onConfirmMinimum,
   onRevolvingChanged,
   spendRefreshKey = 0,
   spendSavedMonth = null,
@@ -565,8 +563,7 @@ export default function CreditCardDetail({
     card: isLoanCardType(card?.cardType) ? null : card,
     month: statementMonth,
     refreshKey: spendRefreshKey + localTick,
-    onChanged: handleRevolvingChanged,
-    onConfirmMinimum
+    onChanged: handleRevolvingChanged
   });
 
   const orderedPlans = useMemo(() => {
@@ -883,7 +880,7 @@ export default function CreditCardDetail({
               cardTotal={rev.cardTotal}
               busy={rev.busy}
               onPayFull={() => { void rev.payFull(); }}
-              onPayMinimum={rev.payMinimum}
+              onPayRevolving={rev.payRevolving}
               onUndo={() => { void rev.undoPayment(); }}
               onRetry={rev.retry}
               switcher={(

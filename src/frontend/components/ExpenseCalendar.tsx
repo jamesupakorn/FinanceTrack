@@ -25,6 +25,8 @@ import {
 import { formatMonthKeyTH } from '../../shared/utils/dateUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { buildMonthEvents } from '../../shared/utils/frontend/expenseEvents';
+import { revolvingCardHref } from '../../shared/utils/frontend/upcomingLinks';
+import Link from 'next/link';
 import { Icons } from './Icons';
 
 type CalendarData = ReturnType<typeof buildMonthEvents>;
@@ -44,7 +46,6 @@ interface ExpenseCalendarProps {
   pendingKeys?: string[];
   onToggleInstallment?: CalendarAction;
   onRevolvingFull?: CalendarAction;
-  onRevolvingMinimum?: CalendarAction;
   onRevolvingCancel?: CalendarAction;
   /** false = ไม่แสดงรายการของวันที่เลือก (หน้าภาพรวมมี UpcomingPayments แสดงรายการเดียวกันอยู่แล้ว) */
   showDayDetail?: boolean;
@@ -141,7 +142,6 @@ export default function ExpenseCalendar({
   pendingKeys = [],
   onToggleInstallment,
   onRevolvingFull,
-  onRevolvingMinimum,
   onRevolvingCancel,
   showDayDetail = true
 }: ExpenseCalendarProps) {
@@ -438,14 +438,15 @@ export default function ExpenseCalendar({
                       >
                         {busy ? 'กำลังบันทึก...' : `จ่ายเต็มจำนวน ${formatCurrency(event.amount ?? 0)}`}
                       </button>
-                      <button
-                        type="button"
-                        className={`${pillClass(false, busy)} flex-1`}
-                        disabled={busy}
-                        onClick={() => onRevolvingMinimum?.(event)}
-                      >
-                        จ่ายขั้นต่ำ
-                      </button>
+                      {/* OQ-PP-4: ขั้นต่ำ/บางส่วนต้องมีวันจ่าย จึงไม่มีปุ่มด่วนในปฏิทิน — ลิงก์ไปบันทึกที่หน้าบัตร */}
+                      {(() => {
+                        const cardHref = revolvingCardHref(event.card, event.cycleMonth);
+                        return cardHref ? (
+                          <Link href={cardHref} className={`${PAID_PILL} flex-1 inline-flex items-center justify-center no-underline hover:bg-surface-3`}>
+                            ขั้นต่ำ / บางส่วน — บันทึกที่หน้าบัตร
+                          </Link>
+                        ) : null;
+                      })()}
                     </div>
                   )}
 

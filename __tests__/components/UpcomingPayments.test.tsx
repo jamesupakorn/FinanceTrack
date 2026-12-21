@@ -128,16 +128,16 @@ describe('UpcomingPayments per-card totals', () => {
   it('expands to the same pay buttons calling the same handlers with the same event (AC-2)', () => {
     const onToggleInstallment = jest.fn();
     const onRevolvingFull = jest.fn();
-    const onRevolvingMinimum = jest.fn();
-    render(<UpcomingPayments upcoming={upcomingOf(inst1, rev)} {...{ onToggleInstallment, onRevolvingFull, onRevolvingMinimum }} />);
+    render(<UpcomingPayments upcoming={upcomingOf(inst1, rev)} {...{ onToggleInstallment, onRevolvingFull }} />);
     open();
     expect(screen.getByRole('button', { name: 'ซ่อนรายการ' })).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'ยังไม่ชำระ — แตะเพื่อยืนยัน' }));
     expect(onToggleInstallment).toHaveBeenCalledWith(expect.objectContaining({ key: 'cci_1', cycleMonth: '2026-10' }));
     fireEvent.click(screen.getByRole('button', { name: /จ่ายเต็มจำนวน/ }));
     expect(onRevolvingFull).toHaveBeenCalledWith(expect.objectContaining({ key: 'ccr_a', cycleMonth: '2026-10' }));
-    fireEvent.click(screen.getByRole('button', { name: 'จ่ายขั้นต่ำ' }));
-    expect(onRevolvingMinimum).toHaveBeenCalledWith(expect.objectContaining({ key: 'ccr_a' }));
+    // OQ-PP-4: minimum/partial need a payment date, so the quick minimum is a link to the card page
+    expect(screen.queryByRole('button', { name: 'จ่ายขั้นต่ำ' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'ขั้นต่ำ / บางส่วน — บันทึกที่หน้าบัตร' })).toHaveAttribute('href', '/credits?card=cc_a&focus=cc_a_2026-10');
   });
 
   it('shows two cycles of the same card as two cards (AC-3)', () => {

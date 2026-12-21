@@ -37,7 +37,12 @@ import {
   stripCreditCardKeys
 } from '../../src/shared/utils/backend/creditCardSync';
 import { addMonths, isCreditCardRowKey } from '../../src/shared/utils/creditCardBasics';
-import { isSavingsLoanRepaymentRowKey, toBangkokMonthDay, toLedgerAmount } from '../../src/shared/utils/savingsLedger';
+import {
+  isSavingsLoanRepaymentRowKey,
+  toBangkokDateKey,
+  toBangkokMonthDay,
+  toLedgerAmount
+} from '../../src/shared/utils/savingsLedger';
 import { upsertMonthlyExpenseDoc } from '../../src/shared/utils/backend/monthlyExpenseIndex';
 import { rethrowIfTransientTransactionError } from '../../src/shared/utils/backend/mongoTransactionErrors';
 import {
@@ -336,7 +341,7 @@ async function handleExpensePaidPatch(
 ) {
   const body = parseRequestBody(req, res, monthlyExpensePatchBodySchema);
   if (!body) return;
-  const { month, key, paid, paymentAction, cycleMonth } = body;
+  const { month, key, paid, paymentAction, cycleMonth, paymentAmount, paymentDate } = body;
 
   // แถว slr_ เขียนครั้งเดียวโดย flow คืนเงินกู้ — ห้ามแก้ผ่าน PATCH ทุกโหมด ก่อนเขียนอะไรทั้งสิ้น (spec §4.10, C-S3-8)
   if (isSavingsLoanRepaymentRowKey(key)) {
@@ -345,7 +350,13 @@ async function handleExpensePaidPatch(
 
   if (isCreditCardRowKey(key)) {
     // ccr_ = แถวยอดรวมบัตร: จ่าย/ยกเลิกทั้งบัตรในการเขียนครั้งเดียว (spec-credit-card-spend §5.3)
-    const result = await applyCreditCardPaidForKey(userId, key, paid, month, paymentAction, cycleMonth);
+    // H-3: วันที่ Asia/Bangkok ครั้งเดียวต่อ request — ใช้ทั้ง snapshot precheck และในตัว updater
+    const today = toBangkokDateKey(new Date()) ?? undefined;
+    const result = await applyCreditCardPaidForKey(userId, key, paid, month, paymentAction, cycleMonth, {
+      paymentAmount,
+      paymentDate,
+      today
+    });
     if (result.status === 'ok') {
       return res.status(200).json({ success: true, paid: result.paid, initialized: false });
     }
@@ -355,8 +366,28 @@ async function handleExpensePaidPatch(
       return res.status(409).json({ error: 'loan_payment_immutable', message: 'รายการชำระสินเชื่อเก็บเป็นประวัติถาวร — ใช้แก้ไขยอดชำระแทน' });
     }
     if (result.status === 'needs_choice') {
-      // ยอดหมุนเวียน totalDue > 0 ยังไม่มีการตัดสินใจ — client ต้องส่ง paymentAction 'full' | 'minimum' (SPEND-5)
-      return res.status(409).json({ error: 'needs_choice', message: 'กรุณาเลือกจ่ายเต็มจำนวนหรือขั้นต่ำสำหรับยอดหมุนเวียน' });
+      // ยอดหมุนเวียน totalDue > 0 ยังไม่มีการตัดสินใจ — client ต้องส่ง paymentAction 'full' | 'minimum' | 'partial' (SPEND-5)
+      return res.status(409).json({ error: 'needs_choice', message: 'กรุณาเลือกจ่ายเต็มจำนวน ขั้นต่ำ หรือบางส่วนสำหรับยอดหมุนเวียน' });
+    }
+    // H-4: สองสถานะใหม่ต้องแมปตรงนี้ก่อน fallthrough "limit reached" ด้านล่าง
+    if (result.status === 'invalid_payment') {
+      // PP-4: ยอด/วันที่ของ minimum/partial ไม่ผ่าน — ไม่มีอะไรถูกเขียน (งวดผ่อนก็ไม่ถูกจ่าย) · ค่าขอบเขตจาก server
+      const detail = result.error;
+      return res.status(400).json({
+        error: detail?.code ?? 'invalid_payment',
+        message: detail?.message ?? 'ข้อมูลการชำระไม่ถูกต้อง',
+        ...(detail?.field ? { field: detail.field } : {}),
+        minPaymentDue: detail?.minPaymentDue ?? 0,
+        totalDue: detail?.totalDue ?? 0,
+        dateMin: detail?.dateMin ?? null,
+        dateMax: detail?.dateMax ?? null
+      });
+    }
+    if (result.status === 'undo_required') {
+      return res.status(409).json({
+        error: 'undo_required',
+        message: 'บันทึกการชำระยอดหมุนเวียนของรอบนี้แล้ว — กดยกเลิกการชำระก่อน แล้วบันทึกใหม่'
+      });
     }
     if (result.status === 'cycle_mismatch') {
       // cycleMonth จาก client ไม่ตรงรอบบิลที่เซิร์ฟเวอร์คำนวณ (ตั้งค่าบัตรเปลี่ยนหลัง GET) — ไม่มีอะไรถูกเขียน (DP-4)

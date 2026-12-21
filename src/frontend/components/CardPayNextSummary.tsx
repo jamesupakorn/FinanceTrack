@@ -4,21 +4,28 @@
  *
  * ⚠ ไม่คำนวณเงินเอง: ทุกตัวเลขมาจาก currentCycle / cardTotal ที่ server คำนวณ (BR-CC-013, SPEND-2/SPEND-4)
  *   ย้ายมาจาก RevolvingBalanceSection.tsx โดยคงข้อความเดิม; เพียงสลับเครื่องหมายเพื่อแสดงผล (เครดิต)
- *   caption "คงเหลือ totalDue - minPaymentDue" ก็ย้ายมาตามเดิม
+ *   caption "คงเหลือ totalDue - minPaymentDue" ก็ย้ายมาตามเดิม (เฉพาะขั้นต่ำแบบรายเดือนเดิม)
+ *   แถวรายวัน (บางส่วน / ขั้นต่ำใหม่) อ่านคงเหลือ/ดอกเบี้ยจาก dailyInterest ของ server — ไม่ลบเลขเอง (R4 item 10)
+ *   ขั้นต่ำ/บางส่วนเปิด RevolvingPaymentDialog (วันที่ + พรีวิว) — spec PP-8 / UX_SPEC PP
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { formatDayLabel, formatIsoDateTH, resolveCardDueDate } from '../../shared/utils/creditCardUtils';
 import { formatMonthKeyTH } from '../../shared/utils/dateUtils';
 import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
-import type { CardTotal, CurrentCycle, RevolvingCard, RevolvingCycle, RevolvingStatus } from '../../shared/utils/frontend/useRevolvingCycle';
+import type { CardTotal, CurrentCycle, RevolvingCard, RevolvingCycle, RevolvingPaymentInput, RevolvingStatus } from '../../shared/utils/frontend/useRevolvingCycle';
+import type { RevolvingPaymentSubmitOutcome } from '../../shared/utils/frontend/revolvingPaymentErrors';
+import { isPartialPaymentUnavailable, resolveRevolvingStatementWindow } from '../../shared/utils/revolvingDailyInterest';
+import { toBangkokDateKey } from '../../shared/utils/savingsLedger';
 import { Icons } from './Icons';
 import LoadingSkeleton, { SkeletonBlock } from './LoadingSkeleton';
+import RevolvingPaymentDialog from './RevolvingPaymentDialog';
+import type { RevolvingPaymentMode } from './RevolvingPaymentFields';
 
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
 const CARD = 'rounded-md border border-border-default bg-surface-1 p-space-4 shadow-elev-1 md:p-space-5';
 const BTN_PRIMARY = `flex min-h-12 w-full items-center justify-center rounded-sm bg-accent px-space-4 text-sm font-semibold text-on-accent transition-colors duration-fast ease-graphite hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`;
-const BTN_SECONDARY = `flex min-h-12 w-full items-center justify-center rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-semibold text-primary transition-colors duration-fast ease-graphite disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`;
+const BTN_SECONDARY = `flex min-h-12 w-full items-center justify-center rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-semibold text-primary transition-colors duration-fast ease-graphite disabled:cursor-not-allowed disabled:opacity-60 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${FOCUS_RING}`;
 const BTN_GHOST = `min-h-11 rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-medium text-primary transition-colors duration-fast ease-graphite hover:bg-surface-3 disabled:opacity-60 ${FOCUS_RING}`;
 
 export interface CardPayNextSummaryProps {
@@ -30,7 +37,8 @@ export interface CardPayNextSummaryProps {
   cardTotal: CardTotal | null;
   busy: boolean;
   onPayFull: () => void;
-  onPayMinimum: () => void;
+  /** ขั้นต่ำ/บางส่วนพร้อมวันที่ — เรียกจาก RevolvingPaymentDialog (useRevolvingCycle.payRevolving) */
+  onPayRevolving: (action: RevolvingPaymentMode, payment: RevolvingPaymentInput) => Promise<RevolvingPaymentSubmitOutcome>;
   onUndo: () => void;
   onRetry: () => void;
   /** BillingMonthSwitcher (ตัวสลับเดือนอยู่ในกล่องสรุปตาม AC-CD1) */
@@ -46,12 +54,13 @@ export default function CardPayNextSummary({
   cardTotal,
   busy,
   onPayFull,
-  onPayMinimum,
+  onPayRevolving,
   onUndo,
   onRetry,
   switcher
 }: CardPayNextSummaryProps) {
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [dialogMode, setDialogMode] = useState<RevolvingPaymentMode | null>(null);
   const payFullRef = useRef<HTMLButtonElement | null>(null);
   const undoRef = useRef<HTMLButtonElement | null>(null);
   // ปุ่มที่กดจะ unmount → จองว่าจะ focus ปุ่มไหนต่อ (I-13) แล้วย้าย focus เมื่อ action จบ (busy=false)
@@ -69,11 +78,33 @@ export default function CardPayNextSummary({
   const showPayActions = hasSomethingDue && !settled;
   const nothingDue = !hasSomethingDue && !showSettledPanel && !isZeroAfterCashback && !isCredit;
   const hasBreakdown = currentCycle.carriedBalance !== 0 || Number(currentCycle.newSpend) > 0;
+  const daily = currentCycle.dailyInterest;
+  const paymentDateLabel = currentCycle.paymentDate ? formatIsoDateTH(currentCycle.paymentDate) : '';
+
+  // เงื่อนไขแสดงผลเท่านั้น (server ตรวจซ้ำเสมอ): ขั้นต่ำ/บางส่วนบันทึกได้หลังวันสรุปยอด (R-4) และบางส่วนต้องมี m ≤ A < T
+  const statementDate = resolveRevolvingStatementWindow(card.statementDay, month).statementDate;
+  const today = toBangkokDateKey(new Date()) ?? '';
+  const windowClosed = !statementDate || today <= statementDate;
+  const partialUnavailable = isPartialPaymentUnavailable(currentCycle.totalDue, currentCycle.minPaymentDue);
+  const unavailableReason = windowClosed
+    ? `บันทึกชำระขั้นต่ำหรือบางส่วนได้หลังวันสรุปยอด ${statementDate ? formatIsoDateTH(statementDate) : ''}`.trim()
+    : (partialUnavailable ? 'ยอดขั้นต่ำเท่ากับยอดเต็ม — ใช้ชำระเต็มจำนวน' : '');
+  const minimumDisabled = windowClosed;
+  const partialDisabled = windowClosed || partialUnavailable;
 
   // m-1: confirm ที่ถูกยกเลิกไม่เคยทำให้ busy=true → ล้างตัวจองเมื่อเปลี่ยนเดือน/การ์ด ไม่ให้ focus เด้งภายหลัง
   useEffect(() => {
     pendingFocusRef.current = null;
+    setDialogMode(null);
   }, [month, card.id]);
+
+  const submitRevolving = async (payment: RevolvingPaymentInput): Promise<RevolvingPaymentSubmitOutcome> => {
+    if (!dialogMode) return { ok: false, kind: 'closed' };
+    const outcome = await onPayRevolving(dialogMode, payment);
+    // สำเร็จ → ย้าย focus ไปปุ่มยกเลิกการชำระเมื่อ settled panel โผล่ (pending-focus เดิม)
+    if (outcome.ok) pendingFocusRef.current = 'undo';
+    return outcome;
+  };
 
   useEffect(() => {
     if (busy || status !== 'ready') return;
@@ -244,24 +275,59 @@ export default function CardPayNextSummary({
                 type="button"
                 className={BTN_SECONDARY}
                 disabled={busy}
-                onClick={() => { pendingFocusRef.current = 'undo'; onPayMinimum(); }}
+                aria-disabled={minimumDisabled ? 'true' : undefined}
+                aria-describedby={minimumDisabled && unavailableReason ? 'pay-revolving-reason' : undefined}
+                onClick={() => { if (!minimumDisabled) setDialogMode('minimum'); }}
               >
                 {`บันทึกชำระขั้นต่ำยอดหมุนเวียน ${formatCurrency(currentCycle.minPaymentDue)} ฿`}
               </button>
+              <button
+                type="button"
+                className={BTN_SECONDARY}
+                disabled={busy}
+                aria-disabled={partialDisabled ? 'true' : undefined}
+                aria-describedby={partialDisabled && unavailableReason ? 'pay-revolving-reason' : undefined}
+                onClick={() => { if (!partialDisabled) setDialogMode('partial'); }}
+              >
+                บันทึกชำระบางส่วน
+              </button>
               <span className="text-xs text-tertiary">บันทึกเฉพาะยอดหมุนเวียน · งวดผ่อนจัดการแยกต่างหาก</span>
+              {unavailableReason && (
+                <span id="pay-revolving-reason" className="text-xs text-tertiary">{unavailableReason}</span>
+              )}
             </div>
           )}
 
           {showSettledPanel && (
             <>
               <div className="flex flex-col gap-space-1 rounded-sm border border-pos/40 border-l-[3px] border-l-pos bg-pos/10 p-space-3 opacity-90">
-                <span className="inline-flex items-center gap-space-1 text-sm font-bold text-pos">
+                <span className="inline-flex flex-wrap items-center gap-space-1 text-sm font-bold text-pos">
                   <Icons.Check size={16} />
-                  {currentCycle.paymentAction === 'minimum'
-                    ? `จ่ายขั้นต่ำยอดหมุนเวียนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿`
-                    : `จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿`}
+                  {currentCycle.paymentAction === 'partial'
+                    ? `จ่ายบางส่วนยอดหมุนเวียนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿${paymentDateLabel ? ` · ${paymentDateLabel}` : ''}`
+                    : currentCycle.paymentAction === 'minimum'
+                      ? `จ่ายขั้นต่ำยอดหมุนเวียนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿${daily && paymentDateLabel ? ` · ${paymentDateLabel}` : ''}`
+                      : `จ่ายยอดหมุนเวียนเต็มจำนวนแล้ว ${formatCurrency(currentCycle.paidAmount)} ฿`}
                 </span>
-                {currentCycle.paymentAction === 'minimum' ? (
+                {daily ? (
+                  <>
+                    {currentCycle.closingBalance < 0 ? (
+                      <span className={`font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary`}>
+                        {`ชำระเกินยอดหลังแก้ไขรายการ · เครดิตยกไป ${formatCurrency(currentCycle.creditBalance)} ฿`}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-xs text-tertiary">
+                          {`ยกไปเดือนหน้า ${formatCurrency(currentCycle.closingBalance)} ฿`}
+                        </span>
+                        <span className="font-[family-name:var(--font-numeric)] text-xs tabular-nums text-tertiary">
+                          {`(คงเหลือ ${formatCurrency(daily.remaining)} + ดอกเบี้ย ${formatCurrency(daily.interest)})`}
+                        </span>
+                      </>
+                    )}
+                    <span className="text-xs text-tertiary">ต้องการเปลี่ยนยอดหรือวันที่? กดยกเลิกการชำระก่อน แล้วบันทึกใหม่</span>
+                  </>
+                ) : currentCycle.paymentAction === 'minimum' ? (
                   <>
                     <span className="text-xs text-tertiary">
                       {`ยกไปเดือนหน้า ${formatCurrency(currentCycle.closingBalance)} ฿`}
@@ -286,6 +352,17 @@ export default function CardPayNextSummary({
             </>
           )}
         </>
+      )}
+      {dialogMode && (
+        <RevolvingPaymentDialog
+          open
+          mode={dialogMode}
+          cardId={card.id}
+          cardName={card.name}
+          month={month}
+          onClose={() => setDialogMode(null)}
+          onSubmit={submitRevolving}
+        />
       )}
     </section>
   );

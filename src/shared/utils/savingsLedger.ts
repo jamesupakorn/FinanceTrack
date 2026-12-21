@@ -436,6 +436,17 @@ export function toBangkokMonthDay(now: string | number | Date): { monthKey: stri
 }
 
 /**
+ * Asia/Bangkok calendar date 'YYYY-MM-DD' of one instant (revolving partial payment, spec PP-4 "today").
+ * Server: compute once per request and pass the same value to every check (H-3). Client: device clock
+ * converted with the same fixed offset. Unparseable input → null; never fall back to UTC slicing.
+ */
+export function toBangkokDateKey(now: string | number | Date): string | null {
+  const date = toBangkokCalendarDate(now);
+  if (!date) return null;
+  return `${date.year}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`;
+}
+
+/**
  * Elapsed age of an open loan by Asia/Bangkok calendar dates (UX_SPEC §6.3). It is plain
  * information, never a deadline. Unparseable dates → ''. A `createdAt` after `now` reads as today.
  */

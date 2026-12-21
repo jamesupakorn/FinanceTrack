@@ -94,8 +94,19 @@ function readCardView(item: AccountBreakdownItem): CardView | null {
     // display clamp ของตัวเลข server (SPEND-4) — ไม่ใช่สูตรใหม่
     nonInstallment: Math.max(0, toNumber(revolving.totalDue)),
     parts,
-    minimumCaption: revolving.paymentAction === 'minimum' ? `ชำระขั้นต่ำแล้ว ${formatCurrency(toNumber(revolving.minPaymentDue))}` : null
+    // PP-8: บางส่วน / ขั้นต่ำแบบรายวันแสดงยอดที่ชำระจริง (paymentAmount ที่ server echo) · ขั้นต่ำเดิมคง minPaymentDue
+    minimumCaption: buildPaidCaption(revolving as { paymentAction?: unknown; minPaymentDue?: unknown; paymentAmount?: unknown })
   };
+}
+
+/** caption การชำระยอดหมุนเวียนที่ไม่ใช่เต็มจำนวน — ตัวเลขจาก server เท่านั้น */
+function buildPaidCaption(revolving: { paymentAction?: unknown; minPaymentDue?: unknown; paymentAmount?: unknown }): string | null {
+  const hasPaymentAmount = typeof revolving.paymentAmount === 'number';
+  if (revolving.paymentAction === 'partial') return `ชำระบางส่วนแล้ว ${formatCurrency(toNumber(revolving.paymentAmount))}`;
+  if (revolving.paymentAction === 'minimum') {
+    return `ชำระขั้นต่ำแล้ว ${formatCurrency(toNumber(hasPaymentAmount ? revolving.paymentAmount : revolving.minPaymentDue))}`;
+  }
+  return null;
 }
 
 /** caption ของแถว (§4.4): รอบบิล (แถวบัตร) · ครบกำหนด */

@@ -48,9 +48,11 @@ describe('UpcomingPayments dashboard links (S3)', () => {
     const link = screen.getByRole('link', { name: 'เปิดดูรายการ บัตร A 1,000.00 บาท' });
     expect(link).toHaveAttribute('href', '/credits?card=cc_a&focus=cc_a_2026-10');
     const fullBtn = screen.getByRole('button', { name: /จ่ายเต็มจำนวน/ });
-    const minBtn = screen.getByRole('button', { name: 'จ่ายขั้นต่ำ' });
+    // OQ-PP-4: the minimum/partial entry is a sibling link to the same card page, never nested
+    const minLink = screen.getByRole('link', { name: 'ขั้นต่ำ / บางส่วน — บันทึกที่หน้าบัตร' });
+    expect(minLink).toHaveAttribute('href', '/credits?card=cc_a&focus=cc_a_2026-10');
     expect(link.contains(fullBtn)).toBe(false);
-    expect(link.contains(minBtn)).toBe(false);
+    expect(link.contains(minLink)).toBe(false);
     expect(container.querySelector(NO_NESTING_SELECTOR)).toBeNull();
   });
 
@@ -80,17 +82,15 @@ describe('UpcomingPayments dashboard links (S3)', () => {
   it('AC-6: clicking each existing button still calls the same handler with the same argument, no navigation', () => {
     const onToggleInstallment = jest.fn();
     const onRevolvingFull = jest.fn();
-    const onRevolvingMinimum = jest.fn();
     const inst = mk({ id: '2026-10_cci_1', key: 'cci_1', source: 'installment', name: 'ผ่อนทีวี', amount: 600, plan: { id: 'plan_1' } });
     const rev = mk({ id: '2026-10_ccr_a', key: 'ccr_a', source: 'revolving', name: 'บัตร A', amount: 1000 });
-    render(<UpcomingPayments upcoming={upcomingOf(inst, rev)} {...{ onToggleInstallment, onRevolvingFull, onRevolvingMinimum }} />);
+    render(<UpcomingPayments upcoming={upcomingOf(inst, rev)} {...{ onToggleInstallment, onRevolvingFull }} />);
     fireEvent.click(screen.getByRole('button', { name: /กางดูรายการ/ }));
     fireEvent.click(screen.getByRole('button', { name: 'ยังไม่ชำระ — แตะเพื่อยืนยัน' }));
     expect(onToggleInstallment).toHaveBeenCalledWith(expect.objectContaining({ key: 'cci_1' }));
     fireEvent.click(screen.getByRole('button', { name: /จ่ายเต็มจำนวน/ }));
     expect(onRevolvingFull).toHaveBeenCalledWith(expect.objectContaining({ key: 'ccr_a' }));
-    fireEvent.click(screen.getByRole('button', { name: 'จ่ายขั้นต่ำ' }));
-    expect(onRevolvingMinimum).toHaveBeenCalledWith(expect.objectContaining({ key: 'ccr_a' }));
+    expect(screen.queryByRole('button', { name: 'จ่ายขั้นต่ำ' })).not.toBeInTheDocument();
     expect(window.location.pathname).toBe('/');
   });
 

@@ -1,6 +1,7 @@
 import { requireActiveUserId } from './sessionClient';
 import type { BankAccount } from '../bankAccountShape';
 import type { PoolBalance, SavingsLoanSource, SavingsLoanWithBalance, SavingsWithdrawal } from '../savingsLedger';
+import type { RevolvingPaymentBasis } from '../revolvingDailyInterest';
 
 interface UserSettingsResponse {
 	bankAccounts: BankAccount[];
@@ -235,9 +236,12 @@ export const expenseAPI = {
 		key: string,
 		paid: boolean,
 		row?: { name: string; actual: string; account: string; dueDay: unknown },
-		paymentAction?: 'full' | 'minimum',
+		paymentAction?: 'full' | 'minimum' | 'partial',
 		// DP-4: staleness guard for `ccr_` rows only (billing cycle the row showed). Never money data.
-		cycleMonth?: string
+		cycleMonth?: string,
+		// PP-6: `ccr_` only — amount (partial) and date (minimum/partial) the user entered; the server validates and
+		// recomputes every money figure (minimum's amount is always the server's own m)
+		payment?: { paymentAmount?: string | number; paymentDate?: string }
 	): Promise<any> => jsonFetch(API_URLS.EXPENSE, {
 		method: 'PATCH',
 		headers: { 'Content-Type': 'application/json' },
@@ -247,7 +251,9 @@ export const expenseAPI = {
 			paid,
 			...(row ? { row } : {}),
 			...(paymentAction ? { paymentAction } : {}),
-			...(cycleMonth ? { cycleMonth } : {})
+			...(cycleMonth ? { cycleMonth } : {}),
+			...(paymentAction === 'partial' && payment?.paymentAmount !== undefined ? { paymentAmount: payment.paymentAmount } : {}),
+			...((paymentAction === 'partial' || paymentAction === 'minimum') && payment?.paymentDate ? { paymentDate: payment.paymentDate } : {})
 		})
 	}),
 	/**
@@ -652,11 +658,29 @@ export const creditCardAPI = {
 		headers: JSON_HEADERS,
 		body: withUserPayload({ id })
 	}),
-	setRevolvingAction: async (cardId: string, month: string, paymentAction: string | null): Promise<any> => jsonFetch(CREDIT_CARD_REVOLVING_URL, {
+	// PP-5: minimum ส่ง paymentDate · partial ส่ง paymentAmount + paymentDate — server ตรวจ/คำนวณเงินทั้งหมดเอง
+	setRevolvingAction: async (
+		cardId: string,
+		month: string,
+		paymentAction: 'full' | 'minimum' | 'partial' | null,
+		payment?: { paymentAmount?: string | number; paymentDate?: string }
+	): Promise<any> => jsonFetch(CREDIT_CARD_REVOLVING_URL, {
 		method: 'PATCH',
 		headers: JSON_HEADERS,
-		body: withUserPayload({ cardId, month, paymentAction })
+		body: withUserPayload({
+			cardId,
+			month,
+			paymentAction,
+			...(paymentAction === 'partial' && payment?.paymentAmount !== undefined ? { paymentAmount: payment.paymentAmount } : {}),
+			...((paymentAction === 'partial' || paymentAction === 'minimum') && payment?.paymentDate ? { paymentDate: payment.paymentDate } : {})
+		})
 	}),
+	// PP-9: ข้อมูลพื้นฐานสำหรับพรีวิวดอกเบี้ยรายวันของรอบ month (derive ฝั่ง server — ไม่เก็บ) · null = ไม่มีแถว (ไม่มียอดต้องชำระ)
+	getRevolvingPaymentBasis: async (cardId: string, month: string): Promise<RevolvingPaymentBasis | null> => {
+		const data = await jsonFetch(buildUrl(CREDIT_CARD_REVOLVING_URL, { cardId, month, basis: 1 }));
+		const cycles: Array<{ month?: string; paymentBasis?: RevolvingPaymentBasis }> = Array.isArray(data?.cycles) ? data.cycles : [];
+		return cycles.find(cycle => cycle?.month === month)?.paymentBasis ?? null;
+	},
 	// แคชแบคของรอบ — ห้ามมี key paymentAction ใน body (ไม่งั้น server จะแตะสถานะการชำระ)
 	// `?? null` กัน JSON.stringify ทิ้ง key ที่เป็น undefined: body ที่ไม่มีทั้งสอง key = undo การชำระแบบเดิม
 	saveRevolvingCashback: async (cardId: string, month: string, cashbackAmount: number | string | null | undefined): Promise<any> => jsonFetch(CREDIT_CARD_REVOLVING_URL, {

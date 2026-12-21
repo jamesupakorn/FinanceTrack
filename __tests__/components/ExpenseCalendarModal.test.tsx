@@ -158,7 +158,7 @@ describe('ExpenseCalendarModal', () => {
     expect(onClose).toHaveBeenCalledWith({ changed: false });
   });
 
-  it('7. Escape closes the main modal only when no confirm dialog is open, and only the confirm dialog otherwise', async () => {
+  it('7. Escape closes the main modal (no nested confirm layer since OQ-PP-4)', async () => {
     const cardId = 'cc_eeeeeeeeeeee';
     mockLoadOk({
       expenseRows: {
@@ -170,25 +170,9 @@ describe('ExpenseCalendarModal', () => {
     const user = userEvent.setup();
     render(<ExpenseCalendarModal open={true} onClose={onClose} />);
     await screen.findByRole('grid');
-
-    // No confirm dialog open yet — Escape closes the main modal.
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);
-    onClose.mockClear();
-
-    // Open the minimum-payment confirm dialog (test case 10's flow, used here only to reach the
-    // two-layer-modal state this test needs). findByRole (not getByRole): the day-detail pane's
-    // auto-selected-day effect commits in a passive-effect pass after the grid itself is visible.
-    mockedCreditCardAPI.getRevolving.mockResolvedValue({
-      cycles: [{ month: SELECTED_MONTH, minPaymentDue: 500, minimumPreview: { remaining: 4500, interest: 50, closingBalance: 4550 } }],
-    });
-    await user.click(await screen.findByRole('button', { name: 'จ่ายขั้นต่ำ' }));
-    await screen.findByRole('alertdialog');
-
-    // Confirm dialog is open — Escape must close only that layer (onCancel), not the main modal.
-    await user.keyboard('{Escape}');
-    expect(onClose).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
   it('8. moves focus to the close button ~40ms after the modal opens', async () => {
@@ -265,7 +249,7 @@ describe('ExpenseCalendarModal', () => {
     }
   });
 
-  it('10. BR-CC-015: revolving minimum payment requires an explicit confirm step before committing', async () => {
+  it('10. OQ-PP-4: no quick minimum — the revolving event links to the card page for minimum/partial', async () => {
     const cardId = 'cc_ffffffffffff';
     mockLoadOk({
       expenseRows: {
@@ -273,39 +257,16 @@ describe('ExpenseCalendarModal', () => {
       },
       cards: [{ id: cardId, name: 'บัตร F', color: '#333333' }],
     });
-    mockedCreditCardAPI.getRevolving.mockResolvedValue({
-      cycles: [{ month: SELECTED_MONTH, minPaymentDue: 800, minimumPreview: { remaining: 7200, interest: 100, closingBalance: 7300 } }],
-    });
-    const user = userEvent.setup();
     render(<ExpenseCalendarModal open={true} onClose={jest.fn()} />);
     await screen.findByRole('grid');
 
     // findByRole (not getByRole): the day-detail pane's auto-selected-day effect commits in a
     // passive-effect pass after the grid itself is visible.
-    await user.click(await screen.findByRole('button', { name: 'จ่ายขั้นต่ำ' }));
-
-    expect(mockedCreditCardAPI.getRevolving).toHaveBeenCalledWith({ cardId, month: SELECTED_MONTH });
+    const link = await screen.findByRole('link', { name: 'ขั้นต่ำ / บางส่วน — บันทึกที่หน้าบัตร' });
+    expect(link).toHaveAttribute('href', `/credits?card=${cardId}&focus=${cardId}_${SELECTED_MONTH}`);
+    expect(screen.queryByRole('button', { name: 'จ่ายขั้นต่ำ' })).not.toBeInTheDocument();
+    expect(mockedCreditCardAPI.getRevolving).not.toHaveBeenCalled();
     expect(mockedCreditCardAPI.setRevolvingAction).not.toHaveBeenCalled();
-
-    const dialog = await screen.findByRole('alertdialog', { name: /บัตร F/ });
-    expect(within(dialog).getByText(new RegExp(escapeRegExp(formatCurrency(800))))).toBeInTheDocument();
-
-    // Cancel path: must NOT call setRevolvingAction at all.
-    await user.click(within(dialog).getByRole('button', { name: 'ยกเลิก' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(mockedCreditCardAPI.setRevolvingAction).not.toHaveBeenCalled();
-
-    // Reopen and confirm this time.
-    mockedCreditCardAPI.getRevolving.mockClear();
-    await user.click(await screen.findByRole('button', { name: 'จ่ายขั้นต่ำ' }));
-    const dialog2 = await screen.findByRole('alertdialog');
-    mockedCreditCardAPI.setRevolvingAction.mockResolvedValue({
-      cycles: [{ month: SELECTED_MONTH, amountDue: 0, paymentAction: 'minimum' }],
-    });
-    await user.click(within(dialog2).getByRole('button', { name: 'ยืนยันจ่ายขั้นต่ำ' }));
-
-    expect(mockedCreditCardAPI.setRevolvingAction).toHaveBeenCalledWith(cardId, SELECTED_MONTH, 'minimum');
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
   });
 
   it('11. revolving full-payment and cancel-payment call setRevolvingAction directly, with no confirmation dialog', async () => {
@@ -395,24 +356,15 @@ describe('ExpenseCalendarModal cross-month revolving actions (AC-6)', () => {
     expect(mockedCreditCardAPI.setRevolvingAction).toHaveBeenCalledWith(cardId, CYCLE_MONTH, null);
   });
 
-  it('minimum: getRevolving and .find use the cycle month, confirm writes the cycle month', async () => {
+  it('minimum/partial link focuses the cycle month on the card page (OQ-PP-4)', async () => {
     loadCrossMonth(false);
-    mockedCreditCardAPI.getRevolving.mockResolvedValue({ cycles: [
-      { month: CYCLE_MONTH, minPaymentDue: 432, minimumPreview: { remaining: 3568, interest: 10, closingBalance: 3578 } },
-      { month: SELECTED_MONTH, minPaymentDue: 999, minimumPreview: { remaining: 1, interest: 1, closingBalance: 1 } }
-    ] });
-    mockedCreditCardAPI.setRevolvingAction.mockResolvedValue({ cycles: [] });
     const user = userEvent.setup();
     render(<ExpenseCalendarModal open onClose={jest.fn()} />);
     const grid = await screen.findByRole('grid');
     // the statement event (EOM) may be auto-selected; open the 10th, where the cross-month due sits
     await user.click(within(grid).getByRole('gridcell', { name: /ยอดใช้จ่ายบัตร Shopee/ }));
-    await user.click(await screen.findByRole('button', { name: 'จ่ายขั้นต่ำ' }));
-    expect(mockedCreditCardAPI.getRevolving).toHaveBeenCalledWith({ cardId, month: CYCLE_MONTH });
-    const dialog = await screen.findByRole('alertdialog', { name: /บัตร Shopee/ });
-    expect(within(dialog).getByText(new RegExp(escapeRegExp(formatCurrency(432))))).toBeInTheDocument();
-    expect(within(dialog).queryByText(new RegExp(escapeRegExp(formatCurrency(999))))).not.toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'ยืนยันจ่ายขั้นต่ำ' }));
-    expect(mockedCreditCardAPI.setRevolvingAction).toHaveBeenCalledWith(cardId, CYCLE_MONTH, 'minimum');
+    const link = await screen.findByRole('link', { name: 'ขั้นต่ำ / บางส่วน — บันทึกที่หน้าบัตร' });
+    expect(link).toHaveAttribute('href', `/credits?card=${cardId}&focus=${cardId}_${CYCLE_MONTH}`);
+    expect(mockedCreditCardAPI.getRevolving).not.toHaveBeenCalled();
   });
 });

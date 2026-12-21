@@ -9,7 +9,7 @@ import { showToast } from '../../src/shared/utils/frontend/toast';
 
 jest.mock('../../src/shared/utils/frontend/apiUtils', () => ({
   expenseAPI: { getByMonth: jest.fn(), setPaid: jest.fn() },
-  creditCardAPI: { getMonthInstallments: jest.fn(), getRevolving: jest.fn() },
+  creditCardAPI: { getMonthInstallments: jest.fn(), getRevolving: jest.fn(), getRevolvingPaymentBasis: jest.fn(async () => null) },
   withCsrfHeaders: (h: unknown) => h,
 }));
 jest.mock('../../src/shared/utils/frontend/toast', () => ({ showToast: jest.fn() }));

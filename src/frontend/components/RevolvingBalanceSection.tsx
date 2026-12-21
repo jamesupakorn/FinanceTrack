@@ -144,7 +144,7 @@ export default function RevolvingBalanceSection({ month, isMobileView = false, r
                             ? 'มีเครดิต'
                             : cycle.paymentAction === null
                             ? 'ยังไม่ชำระ'
-                            : `${cycle.paymentAction === 'minimum' ? 'ขั้นต่ำ' : 'เต็ม'} ${formatCurrency(cycle.paidAmount)}`}
+                            : `${cycle.paymentAction === 'minimum' ? 'ขั้นต่ำ' : cycle.paymentAction === 'partial' ? 'บางส่วน' : 'เต็ม'} ${formatCurrency(cycle.paidAmount)}`}
                         </td>
                         <td className="whitespace-nowrap border-b border-border-subtle px-space-2 py-space-2 text-right font-[family-name:var(--font-numeric)] tabular-nums text-primary">
                           {formatBalance(cycle.closingBalance)}
@@ -171,7 +171,7 @@ export default function RevolvingBalanceSection({ month, isMobileView = false, r
                           ? 'มีเครดิต'
                           : cycle.paymentAction === null
                           ? 'ยังไม่ชำระ'
-                          : (cycle.paymentAction === 'minimum' ? 'ขั้นต่ำ' : 'เต็ม')}
+                          : (cycle.paymentAction === 'minimum' ? 'ขั้นต่ำ' : cycle.paymentAction === 'partial' ? 'บางส่วน' : 'เต็ม')}
                       </span>
                     </div>
                     <span className="font-[family-name:var(--font-numeric)] text-base font-semibold tabular-nums text-primary">{formatBalance(cycle.totalDue)}</span>

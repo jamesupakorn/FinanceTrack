@@ -12,6 +12,7 @@ jest.mock('../../../../src/shared/utils/frontend/apiUtils', () => ({
   }
 }));
 jest.mock('../../../../src/shared/utils/frontend/toast', () => ({ showToast: jest.fn() }));
+import { showToast } from '../../../../src/shared/utils/frontend/toast';
 
 const api = creditCardAPI as jest.Mocked<typeof creditCardAPI>;
 const CARD = { id: 'cc_x', name: 'บัตร X', annualRate: 12, minPaymentPercent: 10, dueDay: 20 };
@@ -211,16 +212,51 @@ it('pay then refresh: busy settles, the settled cycle is kept through the refres
   expect(result.current.currentCycle.paymentAction).toBe('full');
 });
 
-it('payMinimum goes through onConfirmMinimum and only calls the API when confirmed', async () => {
-  const onConfirmMinimum = jest.fn();
-  const { result } = renderHook(() => useRevolvingCycle({ card: CARD, month: JAN, onConfirmMinimum }));
+it('payRevolving sends action + payment, applies the returned chain and reports ok', async () => {
+  const onChanged = jest.fn();
+  const { result } = renderHook(() => useRevolvingCycle({ card: CARD, month: JAN, onChanged }));
   await waitFor(() => expect(result.current.status).toBe('ready'));
-  act(() => result.current.payMinimum());
-  expect(onConfirmMinimum).toHaveBeenCalledTimes(1);
-  expect(api.setRevolvingAction).not.toHaveBeenCalled();
   api.setRevolvingAction.mockResolvedValue(chain([{ month: JAN, newSpend: 1000, paymentAction: 'minimum' }]));
-  await act(async () => { await onConfirmMinimum.mock.calls[0][0].onConfirm(); });
-  expect(api.setRevolvingAction).toHaveBeenCalledWith('cc_x', JAN, 'minimum');
+  let outcome: unknown;
+  await act(async () => { outcome = await result.current.payRevolving('minimum', { paymentDate: '2099-01-30' }); });
+  expect(api.setRevolvingAction).toHaveBeenCalledWith('cc_x', JAN, 'minimum', { paymentDate: '2099-01-30' });
+  expect(outcome).toEqual({ ok: true });
+  expect(result.current.currentCycle.paymentAction).toBe('minimum');
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  expect(showToast).toHaveBeenCalledWith('บันทึกชำระขั้นต่ำแล้ว');
+});
+
+it('payRevolving maps a 400 with a field to a field outcome (no toast, no refetch)', async () => {
+  const { result } = renderHook(() => useRevolvingCycle({ card: CARD, month: JAN }));
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  api.getRevolving.mockClear();
+  api.setRevolvingAction.mockRejectedValue(Object.assign(new Error('x'), {
+    status: 400, code: 'payment_amount_below_minimum',
+    data: { error: 'payment_amount_below_minimum', field: 'paymentAmount', message: 'm', minPaymentDue: 100, totalDue: 1000, dateMin: null, dateMax: null }
+  }));
+  let outcome: unknown;
+  await act(async () => { outcome = await result.current.payRevolving('partial', { paymentAmount: '50', paymentDate: '2099-01-30' }); });
+  expect(outcome).toMatchObject({ ok: false, kind: 'field', field: 'paymentAmount', code: 'payment_amount_below_minimum', bounds: { minPaymentDue: 100, totalDue: 1000 } });
+  expect(showToast).not.toHaveBeenCalled();
+  expect(api.getRevolving).not.toHaveBeenCalled();
+  expect(result.current.busy).toBe(false);
+});
+
+it('AC-PP-UX-10 payRevolving on 409 undo_required toasts the server message and silently refetches', async () => {
+  const { result } = renderHook(() => useRevolvingCycle({ card: CARD, month: JAN }));
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+  api.getRevolving.mockClear();
+  api.getRevolving.mockResolvedValue(chain([{ month: JAN, newSpend: 1000, paymentAction: 'full' }]));
+  api.setRevolvingAction.mockRejectedValue(Object.assign(new Error('บันทึกการชำระยอดหมุนเวียนของรอบนี้แล้ว'), {
+    status: 409, code: 'undo_required', data: { error: 'undo_required', message: 'บันทึกการชำระยอดหมุนเวียนของรอบนี้แล้ว — กดยกเลิกการชำระก่อน แล้วบันทึกใหม่' }
+  }));
+  let outcome: unknown;
+  await act(async () => { outcome = await result.current.payRevolving('minimum', { paymentDate: '2099-01-30' }); });
+  expect(outcome).toMatchObject({ ok: false, kind: 'closed', code: 'undo_required', status: 409 });
+  expect(showToast).toHaveBeenCalledWith('บันทึกการชำระยอดหมุนเวียนของรอบนี้แล้ว — กดยกเลิกการชำระก่อน แล้วบันทึกใหม่', 'error');
+  await waitFor(() => expect(api.getRevolving).toHaveBeenCalled());
+  await waitFor(() => expect(result.current.currentCycle.paymentAction).toBe('full'));
+  expect(result.current.status).toBe('ready');
 });
 
 it('cashback blur rules: no request when unchanged or invalid, 0.00 when cleared, formatted value when changed', async () => {

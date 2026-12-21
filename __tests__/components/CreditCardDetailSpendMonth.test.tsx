@@ -22,7 +22,7 @@ jest.mock('../../src/shared/utils/frontend/useRevolvingCycle', () => {
         status: 'ready', currentCycle: actual.EMPTY_CYCLE, previousMonthCycle: null, history: [], truncated: false,
         cardTotal: null, cashbackDraft: '', busy: false,
         changeCashbackDraft: jest.fn(), focusCashback: jest.fn(), blurCashback: jest.fn(),
-        payFull: jest.fn(), payMinimum: jest.fn(), undoPayment: jest.fn(), retry: jest.fn()
+        payFull: jest.fn(), payRevolving: jest.fn(), undoPayment: jest.fn(), retry: jest.fn()
       };
     }
   };
@@ -175,7 +175,7 @@ describe('AC-CD31 add-flow month (DD-7), EOM/10 card at 2026-11-05', () => {
             status: 'ready', currentCycle: actual.EMPTY_CYCLE, previousMonthCycle: null, history: [], truncated: false,
             cardTotal: null, cashbackDraft: '', busy: false,
             changeCashbackDraft: jest.fn(), focusCashback: jest.fn(), blurCashback: jest.fn(),
-            payFull: jest.fn(), payMinimum: jest.fn(), undoPayment: jest.fn(), retry: jest.fn()
+            payFull: jest.fn(), payRevolving: jest.fn(), undoPayment: jest.fn(), retry: jest.fn()
           };
         }
       };

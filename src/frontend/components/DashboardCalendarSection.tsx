@@ -45,7 +45,6 @@ interface DashboardCalendarSectionProps {
   pendingKeys: string[];
   onToggleInstallment: CalendarAction;
   onRevolvingFull: CalendarAction;
-  onRevolvingMinimum: CalendarAction;
   onRevolvingCancel: CalendarAction;
 }
 
@@ -61,7 +60,6 @@ export default function DashboardCalendarSection({
   pendingKeys,
   onToggleInstallment,
   onRevolvingFull,
-  onRevolvingMinimum,
   onRevolvingCancel
 }: DashboardCalendarSectionProps) {
   // พับเป็นค่าเริ่มต้นที่ base tier เท่านั้น — ที่ lg CollapsibleHeading บังคับขยายเสมอด้วย CSS
@@ -128,7 +126,6 @@ export default function DashboardCalendarSection({
               pendingKeys={pendingKeys}
               onToggleInstallment={onToggleInstallment}
               onRevolvingFull={onRevolvingFull}
-              onRevolvingMinimum={onRevolvingMinimum}
               onRevolvingCancel={onRevolvingCancel}
               showDayDetail={false}
             />

@@ -13,7 +13,7 @@ jest.mock('../../src/shared/utils/frontend/useRevolvingCycle', () => {
       currentCycle: { ...actual.EMPTY_CYCLE, totalDue: 500, minPaymentDue: 50, newSpend: 500, stored: true, isImplicit: false },
       previousMonthCycle: null, history: [], truncated: false, cardTotal: null, cashbackDraft: '', busy: false,
       changeCashbackDraft: jest.fn(), focusCashback: jest.fn(), blurCashback: jest.fn(),
-      payFull: jest.fn(), payMinimum: jest.fn(), undoPayment: jest.fn(), retry: jest.fn()
+      payFull: jest.fn(), payRevolving: jest.fn(), undoPayment: jest.fn(), retry: jest.fn()
     })
   };
 });
