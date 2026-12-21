@@ -73,16 +73,19 @@ const PAID_PILL = `${PILL_BASE} border-border-interactive bg-surface-2 text-seco
 const PAID_PILL_ON = `${PILL_BASE} border-pos/60 bg-pos/10 text-pos`;
 const BUSY = 'opacity-60';
 
-// D3: ย้ายออกจาก ExpenseCalendar.module.css ที่ถูกลบแล้ว (ดู .pipeline/changes.md) — breakpoint เดียว
-// ที่เพิ่มคือ 768px เดิม (`max-md:`) ทุกชื่อ CSS class เดิมกลายเป็น const ชื่อเดียวกันเพื่อ grep ตามรอยเดิมได้
-const CALENDAR_WRAP = '@container bg-transparent p-0 max-md:p-space-1';
+// D3: ย้ายออกจาก ExpenseCalendar.module.css ที่ถูกลบแล้ว (ดู .pipeline/changes.md) — ใช้เฉพาะ viewport
+// 768px เดิม (`max-md:`/`md:`) ไม่มี container query และไม่มี tier ใหม่ ทุกชื่อ CSS class เดิมกลายเป็น const ชื่อเดียวกัน
+const CALENDAR_WRAP = 'bg-transparent p-0 max-md:p-space-1';
 const CALENDAR_NAV = 'flex items-center justify-between gap-space-3 mb-space-4';
 const CALENDAR_MONTH = 'text-[1.05rem] font-bold text-primary';
-const CALENDAR_LAYOUT = 'grid grid-cols-1 items-start gap-space-5 md:grid-cols-[minmax(240px,1fr)_minmax(0,320px)] @max-[700px]:grid-cols-1';
-const CALENDAR_GRID = 'grid grid-cols-7 min-w-0 gap-1 max-md:gap-px @max-[700px]:gap-0.5';
+const CALENDAR_LAYOUT = 'grid grid-cols-1 items-start gap-space-5';
+// สองคอลัมน์ที่ md เฉพาะเมื่อมีคอลัมน์รายละเอียดวัน (showDayDetail) — ปฏิทินฝังในแดชบอร์ดคงคอลัมน์เดียว
+const CALENDAR_LAYOUT_TWO_COL = 'md:grid-cols-[minmax(240px,1fr)_minmax(0,320px)]';
+// grid (role="grid") เป็นแค่ตัวเรียงแถว; แต่ละแถว (role="row") เป็น CSS grid 7 คอลัมน์ของตัวเอง
+const CALENDAR_GRID = 'flex min-w-0 flex-col gap-1 max-md:gap-px';
+const CALENDAR_ROW = 'grid grid-cols-7 min-w-0 gap-1 max-md:gap-px';
 const CALENDAR_WEEKDAY = 'py-1.5 text-center text-xs text-tertiary';
-const CALENDAR_CELL = 'flex min-h-[64px] min-w-0 flex-col items-start gap-1 rounded-sm border border-border-subtle bg-surface-2 p-1.5 text-left text-primary max-md:min-h-[52px] max-md:p-1 @max-[700px]:min-h-[52px] @max-[700px]:p-1';
-const CALENDAR_CELL_EMPTY = 'cursor-default border-transparent bg-transparent';
+const CALENDAR_CELL = 'flex min-h-[64px] min-w-0 flex-col items-start gap-1 rounded-sm border border-border-subtle bg-surface-2 p-1.5 text-left text-primary max-md:min-h-[52px] max-md:p-1';
 const CALENDAR_CELL_TODAY = 'shadow-[inset_0_0_0_2px_var(--accent)]';
 const CALENDAR_CELL_SELECTED = 'border-accent bg-accent-muted';
 const CALENDAR_DAY_NUM = 'text-[0.82rem] font-semibold';
@@ -90,7 +93,10 @@ const CALENDAR_DAY_OVERDUE = 'text-neg';
 const CALENDAR_DOTS = 'flex flex-wrap gap-[3px]';
 const DOT_DUE = 'h-2.5 w-2.5 shrink-0 rounded-full box-border bg-[var(--dot-color,var(--accent))] shadow-[0_0_0_1px_var(--text-tertiary)]';
 const DOT_STATEMENT = 'h-2.5 w-2.5 shrink-0 rounded-full box-border border-2 border-[var(--dot-color,var(--accent))] bg-transparent shadow-[0_0_0_1px_var(--text-tertiary),inset_0_0_0_1px_var(--text-tertiary)]';
-const CALENDAR_CHIP = 'max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[0.68rem] text-secondary max-md:hidden @max-[700px]:hidden';
+const CALENDAR_CHIP_BASE = 'max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[0.68rem] text-secondary';
+// มีคอลัมน์รายละเอียดวัน: chip แสดงตั้งแต่ md (768px) · ปฏิทินฝังในแดชบอร์ด (ไม่มีคอลัมน์รายละเอียด) ซ่อน chip ทุกขนาดเหมือนเดิม
+const CALENDAR_CHIP_WITH_DETAIL = `${CALENDAR_CHIP_BASE} max-md:hidden`;
+const CALENDAR_CHIP_NO_DETAIL = `${CALENDAR_CHIP_BASE} hidden`;
 const CALENDAR_LEGEND = 'mt-[14px] flex flex-wrap gap-space-3 text-[0.78rem] text-secondary';
 const LEGEND_ITEM = 'inline-flex items-center gap-1.5';
 const DAY_DETAIL = 'flex flex-col gap-2.5 self-stretch overflow-y-auto';
@@ -157,6 +163,10 @@ export default function ExpenseCalendar({
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   }, []);
+  // roving tabindex: มีช่องที่ tabIndex=0 เสมอเพียงช่องเดียว — ถ้าไม่มีวันที่เลือก (เดือนไม่มีเหตุการณ์)
+  // ใช้วันนี้ (เมื่อเป็นเดือนปัจจุบัน) ไม่เช่นนั้นวันที่ 1 เพื่อให้ผู้ใช้คีย์บอร์ดเข้ากริดได้
+  const tabStopDay = selectedDay
+    ?? (todayKey.startsWith(`${monthKey}-`) ? Number(todayKey.slice(-2)) : 1);
 
   // เปิดมาให้เลือกวันที่มีเหตุการณ์ถัดไปโดยอัตโนมัติ (ย้ายมาจากปฏิทินบัตรเครดิตเดิม)
   useEffect(() => {
@@ -183,7 +193,7 @@ export default function ExpenseCalendar({
   // ย้ายมาจากปฏิทินบัตรเครดิตเดิม — เปลี่ยน setMonthKey ในไฟล์เดิมเป็น onNavigateMonth(delta)
   // เพราะ monthKey ย้ายไปอยู่ที่ ExpenseCalendarModal.js แล้ว (ADR-012 §2)
   const moveSelection = (delta: number) => {
-    const base = selectedDay || 1;
+    const base = selectedDay ?? tabStopDay;
     const next = base + delta;
     if (next < 1) {
       onNavigateMonth(-1);
@@ -210,11 +220,13 @@ export default function ExpenseCalendar({
     }
   };
 
-  const cells: Array<number | null> = [];
-  for (let index = 0; index < firstWeekday; index += 1) cells.push(null);
-  for (let day = 1; day <= daysInMonth; day += 1) cells.push(day);
-  const rows: Array<Array<number | null>> = [];
-  for (let index = 0; index < cells.length; index += 7) rows.push(cells.slice(index, index + 7));
+  // ไม่ render ช่องว่างต้นเดือน: วันที่ 1 วางด้วย gridColumnStart + aria-colindex ทุกช่อง
+  const rows: number[][] = [];
+  const firstRowLength = Math.min(7 - firstWeekday, daysInMonth);
+  rows.push(Array.from({ length: firstRowLength }, (_, index) => index + 1));
+  for (let day = firstRowLength + 1; day <= daysInMonth; day += 7) {
+    rows.push(Array.from({ length: Math.min(7, daysInMonth - day + 1) }, (_, index) => day + index));
+  }
 
   const selectedEvents: CalendarEvent[] = selectedDay
     ? [...(eventsByDay.get(selectedDay) || [])].sort(compareEvents)
@@ -268,29 +280,26 @@ export default function ExpenseCalendar({
         </div>
       )}
 
-      <div className={CALENDAR_LAYOUT}>
+      <div className={showDayDetail ? `${CALENDAR_LAYOUT} ${CALENDAR_LAYOUT_TWO_COL}` : CALENDAR_LAYOUT} data-testid="calendar-layout">
         <div>
           <div
             className={CALENDAR_GRID}
             role="grid"
             aria-label={`ปฏิทินค่าใช้จ่าย ${formatMonthKeyTH(monthKey)}`}
+            aria-colcount={7}
+            aria-rowcount={rows.length + 1}
             ref={gridRef}
             onKeyDown={handleGridKeyDown}
           >
-            {WEEKDAY_LABELS.map(label => (
-              <div key={label} className={CALENDAR_WEEKDAY} role="columnheader">{label}</div>
-            ))}
-            {rows.map((week, weekIndex) => week.map((day, dayIndex) => {
-              if (day === null) {
-                return (
-                  <div
-                    key={`empty-${weekIndex}-${dayIndex}`}
-                    className={`${CALENDAR_CELL} ${CALENDAR_CELL_EMPTY}`}
-                    role="gridcell"
-                    aria-hidden="true"
-                  />
-                );
-              }
+            <div className={CALENDAR_ROW} role="row" aria-rowindex={1}>
+              {WEEKDAY_LABELS.map((label, labelIndex) => (
+                <div key={label} className={CALENDAR_WEEKDAY} role="columnheader" aria-colindex={labelIndex + 1}>{label}</div>
+              ))}
+            </div>
+            {rows.map((week, weekIndex) => (
+              <div key={week[0]} className={CALENDAR_ROW} role="row" aria-rowindex={weekIndex + 2}>
+                {week.map(day => {
+              const colIndex = (weekIndex === 0 ? firstWeekday : (day - week[0])) + 1;
               const isoDate = `${monthKey}-${String(day).padStart(2, '0')}`;
               const events = eventsByDay.get(day) || [];
               const dueEvents = events.filter(event => event.type === 'expense');
@@ -307,7 +316,9 @@ export default function ExpenseCalendar({
                   type="button"
                   role="gridcell"
                   data-day={day}
-                  tabIndex={isSelected ? 0 : -1}
+                  tabIndex={day === tabStopDay ? 0 : -1}
+                  aria-colindex={colIndex}
+                  style={weekIndex === 0 && day === 1 ? { gridColumnStart: colIndex } : undefined}
                   aria-current={isSelected ? 'date' : undefined}
                   aria-label={buildCellLabel(day)}
                   className={`${CALENDAR_CELL} ${isToday ? CALENDAR_CELL_TODAY : ''} ${isSelected ? CALENDAR_CELL_SELECTED : ''} ${FOCUS_RING}`}
@@ -326,16 +337,18 @@ export default function ExpenseCalendar({
                     ))}
                   </span>
                   {dueEvents.slice(0, MAX_INLINE_CHIPS).map(event => (
-                    <span key={`chip-${event.key}`} className={CALENDAR_CHIP}>
+                    <span key={`chip-${event.key}`} className={showDayDetail ? CALENDAR_CHIP_WITH_DETAIL : CALENDAR_CHIP_NO_DETAIL}>
                       {`${event.name} · ${formatCurrency(event.amount ?? 0)}`}
                     </span>
                   ))}
                   {dueEvents.length > MAX_INLINE_CHIPS && (
-                    <span className={CALENDAR_CHIP}>{`+${dueEvents.length - MAX_INLINE_CHIPS}`}</span>
+                    <span className={showDayDetail ? CALENDAR_CHIP_WITH_DETAIL : CALENDAR_CHIP_NO_DETAIL}>{`+${dueEvents.length - MAX_INLINE_CHIPS}`}</span>
                   )}
                 </button>
               );
-            }))}
+                })}
+              </div>
+            ))}
           </div>
 
           <div className={CALENDAR_LEGEND}>

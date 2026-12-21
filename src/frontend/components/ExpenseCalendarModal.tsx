@@ -16,7 +16,7 @@
  * ExpenseCalendar จึงแสดงลิงก์ไปบันทึกที่หน้าบัตรแทน — กล่องยืนยันขั้นต่ำเดิม (RevolvingConfirmDialog) ถูกลบ
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import ExpenseCalendar from './ExpenseCalendar';
 import { Icons } from './Icons';
 import { expenseAPI, creditCardAPI } from '../../shared/utils/frontend/apiUtils';
@@ -51,9 +51,25 @@ type CalendarPlan = NonNullable<Parameters<typeof buildMonthEvents>[0]['plans']>
 interface ExpenseCalendarModalProps {
   open: boolean;
   onClose?: (result: { changed: boolean }) => void;
+  /** ปุ่มที่ผู้ใช้กดเปิดปฏิทิน (Layout เป็นผู้จด) — ใช้คืน focus แทนการเดาจาก document.activeElement */
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  /** ตัวสำรองเมื่อปุ่มที่เปิดมองไม่เห็นแล้ว (เช่น resize ข้าม lg ระหว่างเปิด) — ลองตามลำดับ */
+  fallbackFocusRefs?: Array<RefObject<HTMLElement | null>>;
 }
 
-export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarModalProps) {
+/** อยู่ใน DOM และไม่ถูกซ่อนด้วย display:none / visibility:hidden / hidden attr ของตัวเองหรือบรรพบุรุษ */
+function isFocusableVisible(el: HTMLElement | null | undefined): el is HTMLElement {
+  if (!el || !el.isConnected || typeof window === 'undefined') return false;
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    if (node.hidden) return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none') return false;
+    if (node === el && style.visibility === 'hidden') return false;
+  }
+  return true;
+}
+
+export default function ExpenseCalendarModal({ open, onClose, returnFocusRef, fallbackFocusRefs }: ExpenseCalendarModalProps) {
   const [monthKey, setMonthKey] = useState(() => getCurrentMonthKey());
   const [monthsMap, setMonthsMap] = useState<Record<string, unknown>>({});
   const [cards, setCards] = useState<CalendarCard[]>([]);
@@ -96,7 +112,12 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
   // เปิดโมดัล: จำปุ่มที่เปิด, กลับไปเดือนปัจจุบันเสมอ (J11), โหลดข้อมูลใหม่ 1 ครั้งต่อการเปิด
   useEffect(() => {
     if (!open) return undefined;
-    triggerRef.current = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+    // ลำดับ: ปุ่มที่ Layout จดไว้ → document.activeElement ถ้าไม่ใช่ body → null (ตัวสำรองตัดสินตอนปิด)
+    const recorded = returnFocusRef?.current ?? null;
+    const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+    triggerRef.current = recorded && recorded.isConnected
+      ? recorded
+      : (active && active !== document.body ? active : null);
     setMonthKey(getCurrentMonthKey());
     changedRef.current = false;
     loadData();
@@ -116,8 +137,14 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
   // (ห้ามรวมไว้ใน cleanup ของ effect ด้านล่าง: dep ของมันเปลี่ยนระหว่างโมดัลยังเปิดอยู่)
   useEffect(() => {
     if (!open) return undefined;
-    return () => { triggerRef.current?.focus?.(); };
-  }, [open]);
+    return () => {
+      const trigger = triggerRef.current;
+      if (isFocusableVisible(trigger)) { trigger.focus?.(); return; }
+      const fallback = (fallbackFocusRefs || []).map(ref => ref.current).find(isFocusableVisible);
+      fallback?.focus?.();
+    };
+    // อ่าน ref ตอนปิดเท่านั้น — dep ต้องเป็น [open] อย่างเดียว (ดูคอมเมนต์ด้านบน)
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Escape ปิด · Tab วนอยู่ในโมดัล (คัดลอกจาก CreditCardForm.js:78-106) — cleanup ถอด listener เท่านั้น
   useEffect(() => {

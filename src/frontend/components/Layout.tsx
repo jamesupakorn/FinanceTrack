@@ -206,7 +206,10 @@ export default function Layout({
   const [calendarOpen, setCalendarOpen] = useState(false);
 
   useEffect(() => {
-    if (calendarTrigger) setCalendarOpen(true);
+    if (calendarTrigger) {
+      calendarOpenerRef.current = null; // เปิดจากภายนอก — ไม่มีปุ่มที่กด ให้โมดัลใช้ activeElement
+      setCalendarOpen(true);
+    }
   }, [calendarTrigger]);
 
   const handleCalendarModalClose = ({ changed }: { changed: boolean }) => {
@@ -218,6 +221,11 @@ export default function Layout({
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const firstSheetRowRef = useRef<HTMLButtonElement | null>(null);
+  // ปุ่มที่ผู้ใช้กดเปิดปฏิทิน + ปุ่มปฏิทินของแต่ละ layout (ตัวสำรองเมื่อปุ่มที่เปิดถูกซ่อน)
+  const calendarOpenerRef = useRef<HTMLElement | null>(null);
+  const sidebarCalendarRef = useRef<HTMLButtonElement | null>(null);
+  const bottomCalendarRef = useRef<HTMLButtonElement | null>(null);
+  const calendarFallbackRefs = useMemo(() => [bottomCalendarRef, sidebarCalendarRef], []);
 
   useEffect(() => {
     if (!moreSheetOpen) return undefined;
@@ -273,7 +281,14 @@ export default function Layout({
     router.push(item.href);
   };
 
-  const handleNavClick = (item: NavItem) => {
+  const handleNavClick = (item: NavItem, event?: { currentTarget: HTMLElement }) => {
+    if (item.action === 'calendar') {
+      // จดปุ่มที่เปิดก่อนปิดชีต: คลิกจากชีตให้คืน focus ที่ปุ่ม "เพิ่มเติม" (ชีตคืน focus ให้ปุ่มนั้นอยู่แล้ว)
+      const clicked = event?.currentTarget ?? null;
+      calendarOpenerRef.current = clicked && sheetRef.current?.contains(clicked)
+        ? moreButtonRef.current
+        : clicked;
+    }
     setMoreSheetOpen(false);
     // when the sheet isn't open (sidebar, bottom nav), the overlay stack holds no entry for it, so
     // release(...) runs its callback synchronously — today's behaviour, unchanged.
@@ -300,7 +315,7 @@ export default function Layout({
           {NAV_ITEMS.map(item => {
             const active = activeNav === item.id;
             return (
-              <button key={item.id} type="button" onClick={() => handleNavClick(item)} aria-current={active ? 'page' : undefined} className={`flex min-h-11 w-full items-center gap-space-3 rounded-md border-l-2 px-space-3 py-space-2 text-left text-sm font-medium transition-colors duration-fast ease-graphite ${FOCUS_RING} ${active ? 'border-accent bg-accent-muted font-semibold text-primary' : 'border-transparent text-secondary hover:bg-surface-2 hover:text-primary'}`}>
+              <button key={item.id} ref={item.action === 'calendar' ? sidebarCalendarRef : undefined} type="button" onClick={(event) => handleNavClick(item, event)} aria-current={active ? 'page' : undefined} className={`flex min-h-11 w-full items-center gap-space-3 rounded-md border-l-2 px-space-3 py-space-2 text-left text-sm font-medium transition-colors duration-fast ease-graphite ${FOCUS_RING} ${active ? 'border-accent bg-accent-muted font-semibold text-primary' : 'border-transparent text-secondary hover:bg-surface-2 hover:text-primary'}`}>
                 {renderNavIcon(item.Icon, active)}<span>{item.label}</span>
               </button>
             );
@@ -350,7 +365,7 @@ export default function Layout({
         {NAV_ITEMS.filter(item => MOBILE_PRIMARY_IDS.includes(item.id)).map(item => {
           const active = activeNav === item.id;
           return (
-            <button key={item.id} type="button" onClick={() => handleNavClick(item)} aria-current={active ? 'page' : undefined} className={`flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-[2px] border-t-2 font-medium ${FOCUS_RING} ${active ? 'border-accent font-semibold text-accent' : 'border-transparent text-tertiary'}`}>
+            <button key={item.id} ref={item.action === 'calendar' ? bottomCalendarRef : undefined} type="button" onClick={(event) => handleNavClick(item, event)} aria-current={active ? 'page' : undefined} className={`flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-[2px] border-t-2 font-medium ${FOCUS_RING} ${active ? 'border-accent font-semibold text-accent' : 'border-transparent text-tertiary'}`}>
               {renderNavIcon(item.Icon, active)}<span className="text-xs">{item.mobileLabel}</span>
             </button>
           );
@@ -365,7 +380,7 @@ export default function Layout({
           <div ref={sheetRef} role="dialog" aria-modal="true" aria-label="เมนูเพิ่มเติม" className="flex w-full animate-[sheetSlideUp_180ms_cubic-bezier(0.22,1,0.36,1)] flex-col gap-[2px] rounded-t-lg border border-b-0 border-border-default bg-surface-3 p-space-3 pb-[calc(env(safe-area-inset-bottom,0px)+16px)]">
             <div className="mx-auto mb-space-3 mt-space-1 h-1 w-10 rounded-full bg-border-interactive" aria-hidden="true" />
             {sheetNavItems.map((item, index) => (
-              <button key={item.id} ref={index === 0 ? firstSheetRowRef : undefined} type="button" onClick={() => handleNavClick(item)} className={`flex min-h-12 w-full items-center gap-space-3 rounded-md px-space-3 py-space-2 text-left text-sm font-medium text-primary transition-colors duration-fast ease-graphite hover:bg-surface-2 ${FOCUS_RING}`}>
+              <button key={item.id} ref={index === 0 ? firstSheetRowRef : undefined} type="button" onClick={(event) => handleNavClick(item, event)} className={`flex min-h-12 w-full items-center gap-space-3 rounded-md px-space-3 py-space-2 text-left text-sm font-medium text-primary transition-colors duration-fast ease-graphite hover:bg-surface-2 ${FOCUS_RING}`}>
                 <item.Icon size={18} /><span>{item.label}</span>
               </button>
             ))}
@@ -384,7 +399,7 @@ export default function Layout({
       )}
 
       <ChangePasswordModal open={changePasswordOpen} onClose={handleCloseChangePassword} onSubmit={handleChangePasswordSubmit} errorMessage={changePasswordError} isSubmitting={changePasswordSubmitting} />
-      <ExpenseCalendarModal open={calendarOpen} onClose={handleCalendarModalClose} />
+      <ExpenseCalendarModal open={calendarOpen} onClose={handleCalendarModalClose} returnFocusRef={calendarOpenerRef} fallbackFocusRefs={calendarFallbackRefs} />
     </div>
   );
 }
