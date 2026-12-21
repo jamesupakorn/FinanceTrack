@@ -14,7 +14,6 @@ import DashboardCalendarSection from '../src/frontend/components/DashboardCalend
 import UpcomingPayments from '../src/frontend/components/UpcomingPayments';
 import NotificationBell from '../src/frontend/components/NotificationBell';
 import SavingsLoanBadge from '../src/frontend/components/SavingsLoanBadge';
-import { RevolvingConfirmDialog } from '../src/frontend/components/ExpenseCalendarModal';
 import { useSession } from '../src/frontend/contexts/SessionContext';
 import { showToast } from '../src/shared/utils/frontend/toast';
 import {
@@ -36,7 +35,6 @@ type UpcomingEvent = UpcomingData['overdue'][number];
 type DashboardCard = NonNullable<Parameters<typeof buildMonthEvents>[0]['cards']>[number];
 type DashboardPlan = NonNullable<Parameters<typeof buildMonthEvents>[0]['plans']>[number];
 type RingFilter = 'generalExpense' | 'dailyExpense' | 'savings' | 'creditCard';
-type MinimumPreview = { remaining: number; interest: number; closingBalance: number };
 
 interface DashboardFetchResult {
   incomeData: Record<string, unknown>;
@@ -55,12 +53,6 @@ interface DashboardFetchResult {
 
 /** ค่าเริ่มต้นเมื่อ `savingsLedgerAPI.getLoans()` ล้มเหลว/ยังไม่โหลด — ป้าย §9 ไม่แสดงที่ 0 (D-S6-1) */
 const EMPTY_LOANS_SUMMARY = { totalOutstanding: 0, openLoanCount: 0 };
-
-interface ConfirmState {
-  event: CalendarEvent;
-  minPaymentDue: number;
-  preview: MinimumPreview;
-}
 
 interface QuickActionBase {
   id: string;
@@ -116,46 +108,11 @@ export default function DashboardPage() {
   const hasLoadedRef = useRef(false);
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
   const pendingKeysRef = useRef<Set<string>>(new Set());
-  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   const [ringFilter, setRingFilter] = useState<RingFilter | null>(null);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [isConfirmingTransfer, setIsConfirmingTransfer] = useState(false);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const calendarHeadingRef = useRef<HTMLHeadingElement | null>(null);
-
-  useEffect(() => {
-    if (!confirmState || typeof document === 'undefined') return undefined;
-    const original = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = original; };
-  }, [confirmState]);
-
-  useEffect(() => {
-    if (!confirmState) return undefined;
-    const handleTab = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || !confirmDialogRef.current) return;
-      const focusable = Array.from(confirmDialogRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]'
-      )).filter(element => element.tabIndex >= 0 && (element.offsetParent !== null || element.getClientRects().length > 0));
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!confirmDialogRef.current.contains(document.activeElement)) {
-        event.preventDefault();
-        first.focus();
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', handleTab);
-    return () => document.removeEventListener('keydown', handleTab);
-  }, [confirmState]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -386,41 +343,6 @@ export default function DashboardPage() {
     }
   }, [selectedMonth, refreshData]);
 
-  const handleRevolvingMinimumClick = useCallback(async (event: CalendarEvent) => {
-    if (!event.card || !selectedMonth) return;
-    // รอบบิลของ event (วันครบกำหนดข้ามเดือน / รายการเดือนถัดไปใน upcoming) — ไม่ใช่ selectedMonth เสมอไป (RR-1)
-    const cycleMonth = event.cycleMonth ?? selectedMonth;
-    setBusy(event.key, true);
-    try {
-      const response = await creditCardAPI.getRevolving({ cardId: event.card.id, month: cycleMonth });
-      const cycle = (response?.cycles || []).find((item: { month?: string }) => item.month === cycleMonth);
-      setConfirmState({ event, minPaymentDue: cycle?.minPaymentDue ?? 0, preview: cycle?.minimumPreview || { remaining: 0, interest: 0, closingBalance: 0 } });
-    } catch (error) {
-      showToast((error as { message?: string } | null)?.message || 'โหลดข้อมูลยอดหมุนเวียนไม่สำเร็จ', 'error');
-    } finally {
-      setBusy(event.key, false);
-    }
-  }, [selectedMonth]);
-
-  const handleConfirmMinimum = useCallback(async () => {
-    const event = confirmState?.event;
-    if (!event?.card || !selectedMonth) {
-      setConfirmState(null);
-      return;
-    }
-    setConfirmBusy(true);
-    try {
-      await creditCardAPI.setRevolvingAction(event.card.id, event.cycleMonth ?? selectedMonth, 'minimum');
-      showToast('บันทึกการชำระขั้นต่ำแล้ว');
-      setConfirmState(null);
-      await refreshData();
-    } catch (error) {
-      showToast((error as { message?: string } | null)?.message || 'บันทึกไม่สำเร็จ', 'error');
-    } finally {
-      setConfirmBusy(false);
-    }
-  }, [confirmState, selectedMonth, refreshData]);
-
   const handleSelectUpcomingItem = useCallback((key: string) => {
     setRingFilter(null);
     setHighlightedKey(key);
@@ -506,13 +428,13 @@ export default function DashboardPage() {
           </div>
         )}
         <div className={`${GRID_ITEM} order-1 lg:order-2 lg:col-span-5`}>
-          <UpcomingPayments upcoming={upcoming} filter={ringFilter} onClearFilter={() => setRingFilter(null)} onViewCalendar={scrollToCalendar} pendingKeys={pendingKeys} onToggleInstallment={handleToggleInstallment} onRevolvingFull={handleRevolvingFull} onRevolvingMinimum={handleRevolvingMinimumClick} highlightedKey={highlightedKey} paidEvents={paidCardEvents} onRevolvingCancel={handleRevolvingCancel} incomplete={partialErrorFields.length > 0} onRetry={() => void refreshData()} />
+          <UpcomingPayments upcoming={upcoming} filter={ringFilter} onClearFilter={() => setRingFilter(null)} onViewCalendar={scrollToCalendar} pendingKeys={pendingKeys} onToggleInstallment={handleToggleInstallment} onRevolvingFull={handleRevolvingFull} highlightedKey={highlightedKey} paidEvents={paidCardEvents} onRevolvingCancel={handleRevolvingCancel} incomplete={partialErrorFields.length > 0} onRetry={() => void refreshData()} />
         </div>
         <div className={`${GRID_ITEM} order-4 lg:order-4 lg:col-span-5`}>
           {isCarryoverOnly ? <div className="rounded-md border border-dashed border-border-default bg-surface-1 p-space-4 text-center text-secondary">ยังไม่มีข้อมูลรายรับ/รายจ่ายอื่นสำหรับเดือนนี้</div> : <CashFlowRing model={model} selected={ringFilter} onSelect={setRingFilter} monthLabel={monthLabel} />}
         </div>
         <div className={`${GRID_ITEM} order-5 lg:order-3 lg:col-span-7`}>
-          <DashboardCalendarSection headingRef={calendarHeadingRef} monthKey={selectedMonth as string} onNavigateMonth={handleNavigateMonth} calendarData={calendarData} cards={cards} loading={false} error={null} onRetry={refreshData} pendingKeys={pendingKeys} onToggleInstallment={handleToggleInstallment} onRevolvingFull={handleRevolvingFull} onRevolvingMinimum={handleRevolvingMinimumClick} onRevolvingCancel={handleRevolvingCancel} />
+          <DashboardCalendarSection headingRef={calendarHeadingRef} monthKey={selectedMonth as string} onNavigateMonth={handleNavigateMonth} calendarData={calendarData} cards={cards} loading={false} error={null} onRetry={refreshData} pendingKeys={pendingKeys} onToggleInstallment={handleToggleInstallment} onRevolvingFull={handleRevolvingFull} onRevolvingCancel={handleRevolvingCancel} />
         </div>
         <div className={`${GRID_ITEM} order-6 lg:order-6 lg:col-span-12`}>{renderQuickActions()}</div>
       </div>
@@ -522,7 +444,6 @@ export default function DashboardPage() {
   return (
     <Layout activeNav="dashboard" title="ภาพรวม" headerActions={headerControls} onCalendarNavClick={scrollToCalendar}>
       {body}
-      <RevolvingConfirmDialog open={Boolean(confirmState)} dialogRef={confirmDialogRef} restoreFocusRef={calendarHeadingRef as unknown as { current: HTMLButtonElement | null }} cardName={confirmState?.event.card?.name} minPaymentDue={confirmState?.minPaymentDue} preview={confirmState?.preview} busy={confirmBusy} onCancel={() => setConfirmState(null)} onConfirm={handleConfirmMinimum} />
     </Layout>
   );
 }

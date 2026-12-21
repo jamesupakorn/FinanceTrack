@@ -86,7 +86,11 @@ export const monthlyExpensePatchBodySchema = z.strictObject({
   key: expenseRowKeySchema,
   paid: z.boolean(),
   // ใช้กับแถวยอดรวมบัตร ccr_ เท่านั้น (spec-credit-card-spend §4.3/§5.3) — คีย์อื่นไม่อ่านค่านี้
-  paymentAction: z.enum(['full', 'minimum']).optional(),
+  paymentAction: z.enum(['full', 'minimum', 'partial']).optional(),
+  // ccr_ เท่านั้น (PP-6): ยอดชำระบางส่วน (ตัวเลข หรือข้อความมี comma ได้ — server ตรวจ/ปัดเอง) และวันที่ชำระ
+  // ของ minimum/partial · ค่าเงินที่ derive (interest, closingBalance …) ไม่มีใน schema นี้จึงถูกปฏิเสธเสมอ
+  paymentAmount: z.union([z.number().finite(), z.string().max(40)]).optional(),
+  paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'paymentDate must be YYYY-MM-DD').optional(),
   // ccr_ เท่านั้น: รอบบิลที่แถวแสดง ใช้เป็นตัวกันข้อมูลเก่า (DP-4) ไม่ตรงค่าที่เซิร์ฟเวอร์คำนวณ → 409 · คีย์อื่นไม่อ่าน
   cycleMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'cycleMonth must be YYYY-MM').optional(),
   row: z.strictObject({

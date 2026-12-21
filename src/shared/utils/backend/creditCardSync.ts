@@ -41,6 +41,16 @@ import {
 import { getUserCreditData, updateUserCreditData } from './creditCardStore';
 import { buildRevolvingCyclesForData, isMonthBeyondRevolvingCap } from '../creditCardRevolving';
 import type { PlanLike, StoredRevolvingCycle, RevolvingCycleRow } from '../creditCardRevolving';
+import {
+  buildRevolvingPaymentBasis,
+  buildRevolvingPaymentErrorDetail,
+  buildRevolvingPaymentFields,
+  compareRevolvingPaymentRequest,
+  omitRevolvingPaymentKeys,
+  validateRevolvingPayment,
+  type RevolvingPaymentErrorDetail
+} from '../revolvingDailyInterest';
+import { toBangkokDateKey } from '../savingsLedger';
 import { toBankAccountNames, UNASSIGNED_ACCOUNT_LABEL } from '../bankAccountShape';
 import { normaliseBankAccountEntry } from './bankAccountIds';
 
@@ -291,7 +301,7 @@ export function buildRevolvingExpenseRows(
     if (!cycle || !(cycle.amountDue > 0)) return;
 
     rows[buildRevolvingRowKey(card.id)] = {
-      name: `ยอดใช้จ่ายบัตร ${card.name}${cycle.paymentAction === 'minimum' ? ' (ขั้นต่ำ)' : ''}`,
+      name: `ยอดใช้จ่ายบัตร ${card.name}${cycle.paymentAction === 'minimum' ? ' (ขั้นต่ำ)' : cycle.paymentAction === 'partial' ? ' (บางส่วน)' : ''}`,
       actual: cycle.amountDue,
       account: resolveRowAccount(card, bankAccounts),
       paid: cycle.paymentAction !== null,
@@ -394,7 +404,13 @@ export interface CardTotalRevolvingPart {
   totalDue: number;
   minPaymentDue: number;
   amountDue: number;
-  paymentAction: 'full' | 'minimum' | null;
+  paymentAction: 'full' | 'minimum' | 'partial' | null;
+  /** PP-6: มีเฉพาะเมื่อ cycle ที่เก็บไว้มี key นี้ (แถวเดิมคงชุด key เดิม — AC-PP-22) */
+  paymentAmount?: number | null;
+  paymentDate?: string | null;
+  /** PP-6: มีเฉพาะแถวรายวัน minimum/partial — derive ตอน GET ไม่เคยถูกเก็บ */
+  interest?: number;
+  closingBalance?: number;
 }
 
 /** แถว ccr_<cardId> แบบยอดรวมบัตร — derive ตอน GET เท่านั้น ไม่เคยถูกเก็บ */
@@ -493,7 +509,10 @@ export function buildCardTotalExpenseRows(
         totalDue: cycle.totalDue,
         minPaymentDue: cycle.minPaymentDue,
         amountDue: cycle.amountDue,
-        paymentAction: cycle.paymentAction
+        paymentAction: cycle.paymentAction,
+        ...('paymentAmount' in cycle ? { paymentAmount: cycle.paymentAmount ?? null } : {}),
+        ...('paymentDate' in cycle ? { paymentDate: cycle.paymentDate ?? null } : {}),
+        ...(cycle.dailyInterest ? { interest: cycle.interest, closingBalance: cycle.closingBalance } : {})
       }
       : { ...EMPTY_REVOLVING_PART };
 
@@ -579,7 +598,7 @@ export function buildCardMonthDueMap(
 // จ่ายยอดรวมบัตร (spec-credit-card-spend §5.3 · SPEND-5/6/7/8/9)
 // ---------------------------------------------------------------------------
 
-export type CardTotalPayStatus = 'ok' | 'not_found' | 'needs_choice' | 'limit_reached' | 'loan_payment_immutable';
+export type CardTotalPayStatus = 'ok' | 'not_found' | 'needs_choice' | 'limit_reached' | 'loan_payment_immutable' | 'invalid_payment' | 'undo_required';
 
 interface CardTotalPayData {
   cards: unknown[];
@@ -596,7 +615,12 @@ export interface CardTotalPayPlan {
   applied: number;
   /** มีเฉพาะเมื่อ status 'ok' และมีการเปลี่ยนจริง */
   next?: { plans: PlanLike[]; cycles: StoredRevolvingCycle[] };
+  /** มีเฉพาะเมื่อ status 'invalid_payment' (PP-4) — ค่าขอบเขตจาก server */
+  error?: RevolvingPaymentErrorDetail;
 }
+
+/** action ที่ ccr_ ส่งมาได้ (PP-1) */
+type CardTotalPaymentAction = 'full' | 'minimum' | 'partial';
 
 /**
  * วางแผนการจ่าย/ยกเลิกจ่ายยอดรวมบัตรของเดือนหนึ่ง — ฟังก์ชันล้วน ตรวจทุกเงื่อนไขก่อนเปลี่ยนข้อมูล
@@ -606,22 +630,36 @@ export interface CardTotalPayPlan {
  *             action → ใช้ paymentAction ที่เลือก (ไม่ส่ง = 'needs_choice') · ยังไม่มี cycle เก็บไว้ → สร้างใหม่
  *             โดยไม่มี newSpend (เพดาน MAX_REVOLVING_CYCLES_PER_CARD → 'limit_reached')
  *             action เดิมที่ไม่ใช่ null คงไว้เสมอ — 'minimum' ไม่กลายเป็น 'full' เงียบ ๆ (BR-CC-016 / SPEND-8)
- * paid=false: กลับทั้งหมด (SPEND-7) — cycle ไม่ถูกลบ
+ * paid=false: กลับทั้งหมด (SPEND-7) — cycle ไม่ถูกลบ · ลบ key paymentAmount/paymentDate/interestMethod (PP-6, H-2)
  * แผนที่ยกเลิกแล้วไม่ถูกแตะเลย (BR-CC-009 / SPEND-9)
+ *
+ * PP-6 (ลำดับตรวจ H-5): ... → onlyOnTransition → limit_reached → undo_required (มี action เดิมที่ไม่ใช่ null
+ *   และส่ง paymentAction ที่ต่างกัน — ไม่ใช้กับ onlyOnTransition) → needs_choice → invalid_payment (PP-4 เฉพาะ
+ *   minimum/partial) → เปลี่ยนข้อมูล · คำขอเดียวกันทุกประการ = จ่ายงวดผ่อน ไม่แตะ cycle (status ok)
+ *   action ใหม่ทุกตัวเขียน interestMethod 'daily' · minimum/partial เขียน paymentAmount + paymentDate
  *
  * onlyOnTransition: ใช้กับ POST แบบทั้งตาราง — ทำเฉพาะเมื่อสถานะ derive ปัจจุบันต่างจากที่ขอ
  *   (POST ส่ง paid=false ของแถวที่จ่ายไปบางงวดทุกครั้งที่กด Save All ห้ามไปยกเลิกงวดที่จ่ายแล้ว)
  *
  * @param month - cycleMonth: รอบบิลเป้าหมาย (ไม่ใช่เดือนตาราง) — ผู้เรียกแปลงด้วย getPayableCycleMonth (DP-8)
+ * @param options.today - วันที่ Asia/Bangkok ของ request ('YYYY-MM-DD') — ไม่มีค่าเริ่มต้นแบบ UTC (H-3)
+ *   ใช้เฉพาะตอนเขียน minimum/partial · ไม่ส่ง = ตรวจวันที่ไม่ผ่าน (payment_date_in_future)
  */
 export function planCardTotalPaid(
   data: CardTotalPayData,
   cardId: string,
   month: string,
   paid: boolean,
-  paymentAction: 'full' | 'minimum' | null | undefined,
-  { now = new Date().toISOString(), paidSource = 'card_total', onlyOnTransition = false }:
-    { now?: string; paidSource?: string; onlyOnTransition?: boolean } = {}
+  paymentAction: CardTotalPaymentAction | null | undefined,
+  { now = new Date().toISOString(), paidSource = 'card_total', onlyOnTransition = false, paymentAmount, paymentDate, today }:
+    {
+      now?: string;
+      paidSource?: string;
+      onlyOnTransition?: boolean;
+      paymentAmount?: unknown;
+      paymentDate?: unknown;
+      today?: string;
+    } = {}
 ): CardTotalPayPlan {
   const cardList = data.cards as SyncCard[];
   const card = cardList.find(item => item?.id === cardId);
@@ -646,12 +684,41 @@ export function planCardTotalPaid(
   if (paid && state.cycle === null && isMonthBeyondRevolvingCap(chainFor(card, data, month), month)) {
     return { status: 'limit_reached', paid: state.paid, applied: 0 };
   }
+  // PP-4 ยกเลิกก่อน: มี action เดิมแล้วและคำขอระบุ action ที่ต่าง (หรือยอด/วันที่ต่าง) → ไม่เปลี่ยนอะไรเลย
+  // เทียบก่อนตัวตรวจ PP-4 เพื่อให้คำขอซ้ำหลังแก้รายการ (A ≥ T แล้ว) ยังได้ 200 (H-5)
+  // POST Save All (onlyOnTransition, ส่ง 'full' เสมอ) ไม่เข้าเงื่อนไขนี้ — action เดิมคงไว้ (SPEND-8)
+  if (paid && !onlyOnTransition && storedCycle && storedAction !== null && paymentAction) {
+    const comparison = compareRevolvingPaymentRequest(storedCycle, { action: paymentAction, paymentAmount, paymentDate });
+    if (comparison === 'differs') return { status: 'undo_required', paid: state.paid, applied: 0 };
+  }
   const needsRevolvingAction = paid && state.cycle !== null && state.cycle.totalDue > 0 && storedAction === null;
+  let paymentFields: ReturnType<typeof buildRevolvingPaymentFields> | null = null;
   if (needsRevolvingAction) {
-    if (paymentAction !== 'full' && paymentAction !== 'minimum') return { status: 'needs_choice', paid: state.paid, applied: 0 };
+    if (paymentAction !== 'full' && paymentAction !== 'minimum' && paymentAction !== 'partial') {
+      return { status: 'needs_choice', paid: state.paid, applied: 0 };
+    }
     if (cycleIndex === -1 && cycleList.filter(cycle => cycle?.cardId === cardId).length >= MAX_REVOLVING_CYCLES_PER_CARD) {
       return { status: 'limit_reached', paid: state.paid, applied: 0 };
     }
+    // PP-4 บนสายที่ rebuild จากข้อมูลที่ส่งเข้ามา (state.cycle) — ก่อนเปลี่ยนข้อมูลใด ๆ (all-or-nothing)
+    const basis = buildRevolvingPaymentBasis({
+      annualRate: 0,
+      statementDay: card.statementDay,
+      month,
+      row: state.cycle,
+      purchases: [],
+      today: typeof today === 'string' ? today : ''
+    });
+    const validation = validateRevolvingPayment(basis, { action: paymentAction, paymentAmount, paymentDate });
+    if (!validation.ok) {
+      return {
+        status: 'invalid_payment',
+        paid: state.paid,
+        applied: 0,
+        error: buildRevolvingPaymentErrorDetail(basis, validation)
+      };
+    }
+    paymentFields = buildRevolvingPaymentFields(paymentAction, validation);
   }
 
   // --- เปลี่ยนข้อมูล (สำเนาใหม่ทั้งหมด) ---
@@ -672,7 +739,7 @@ export function planCardTotalPaid(
   });
 
   let cycles = [...cycleList];
-  if (paid && needsRevolvingAction) {
+  if (paid && needsRevolvingAction && paymentFields) {
     if (cycleIndex === -1) {
       cycles = [...cycles, {
         id: generateCycleId(),
@@ -681,15 +748,24 @@ export function planCardTotalPaid(
         paymentAction,
         paidAt: now,
         paidSource,
+        ...paymentFields,
         createdAt: now,
         updatedAt: now
       }];
     } else {
-      cycles[cycleIndex] = { ...cycleList[cycleIndex], paymentAction, paidAt: now, paidSource, updatedAt: now };
+      cycles[cycleIndex] = {
+        ...omitRevolvingPaymentKeys(cycleList[cycleIndex]),
+        paymentAction,
+        paidAt: now,
+        paidSource,
+        ...paymentFields,
+        updatedAt: now
+      };
     }
     applied += 1;
   } else if (!paid && storedCycle && storedAction !== null) {
-    cycles[cycleIndex] = { ...storedCycle, paymentAction: null, paidAt: null, paidSource: null, updatedAt: now };
+    // H-2: ลบ key ด้วย rest destructuring (ไม่ตั้ง undefined/null)
+    cycles[cycleIndex] = { ...omitRevolvingPaymentKeys(storedCycle), paymentAction: null, paidAt: null, paidSource: null, updatedAt: now };
     applied += 1;
   }
 
@@ -841,8 +917,18 @@ export async function applyCreditCardPaidFromExpensePayload(
 }
 
 interface CreditCardPaidKeyResult {
-  status: 'ok' | 'not_found' | 'cancelled' | 'limit_reached' | 'needs_choice' | 'cycle_mismatch' | 'loan_payment_immutable';
+  status: 'ok' | 'not_found' | 'cancelled' | 'limit_reached' | 'needs_choice' | 'cycle_mismatch' | 'loan_payment_immutable'
+    | 'invalid_payment' | 'undo_required';
   paid: boolean;
+  /** มีเฉพาะ 'invalid_payment' (PP-6 / H-4): รหัส + ค่าขอบเขตจาก server สำหรับ body 400 */
+  error?: RevolvingPaymentErrorDetail;
+}
+
+/** ยอด/วันที่ของการชำระขั้นต่ำ/บางส่วนจาก ccr_ PATCH (PP-6) — today = วันที่ Asia/Bangkok ครั้งเดียวต่อ request (H-3) */
+export interface CardTotalPaymentInput {
+  paymentAmount?: unknown;
+  paymentDate?: unknown;
+  today?: string;
 }
 
 /**
@@ -857,6 +943,9 @@ interface CreditCardPaidKeyResult {
  *   - 'needs_choice'   ccr_ paid=true, ยอดหมุนเวียน totalDue > 0, ยังไม่มี action และไม่ได้ส่ง paymentAction
  *   - 'cycle_mismatch' ccr_ เท่านั้น: cycleMonth ที่ส่งมาไม่ตรงกับรอบบิลที่เซิร์ฟเวอร์คำนวณ หรือ offset ของบัตร
  *                      เปลี่ยนระหว่าง snapshot กับตอนเขียน (DP-4) — ไม่มีอะไรถูกเขียน
+ *   - 'invalid_payment' ccr_ เท่านั้น: ยอด/วันที่ของ minimum/partial ไม่ผ่าน PP-4 (มี error) — ไม่มีอะไรถูกเขียน
+ *   - 'undo_required'  ccr_ เท่านั้น: บันทึก action ของรอบนี้ไว้แล้ว และคำขอส่ง action/ยอด/วันที่ที่ต่างกัน
+ *                      — ต้องยกเลิกการชำระก่อน ไม่มีอะไรถูกเขียน
  *   - 'ok'             เขียนสำเร็จ (หรือ idempotent no-op ที่ state ตรงกับที่ขอแล้ว) — `paid` คือสถานะสุดท้ายจริง
  *
  * ⚠ ความหมายของ `month` ต่างกันตามชนิดคีย์ (ตั้งใจ — spec-credit-card-due-month-placement R-3 ห้ามรวมเป็นแบบเดียว):
@@ -874,8 +963,9 @@ export async function applyCreditCardPaidForKey(
   key: string,
   paid: boolean,
   month: string,
-  paymentAction?: 'full' | 'minimum' | null,
-  cycleMonth?: string
+  paymentAction?: CardTotalPaymentAction | null,
+  cycleMonth?: string,
+  payment: CardTotalPaymentInput = {}
 ): Promise<CreditCardPaidKeyResult> {
   const installment = parseInstallmentRowKey(key);
   if (installment) {
@@ -938,8 +1028,16 @@ export async function applyCreditCardPaidForKey(
     const expected = getPayableCycleMonth(snapshotCard, month);
     if (checkCycleMonthGuard(cycleMonth, expected) !== 'ok') return { status: 'cycle_mismatch', paid };
 
-    const precheck = planCardTotalPaid(snapshot, revolving.cardId, expected, paid, paymentAction);
-    if (precheck.status !== 'ok') return { status: precheck.status, paid: precheck.paid };
+    // H-3: วันที่ Asia/Bangkok ค่าเดียวกันทั้ง precheck และในตัว updater
+    const payOptions = {
+      paymentAmount: payment.paymentAmount,
+      paymentDate: payment.paymentDate,
+      today: payment.today ?? toBangkokDateKey(new Date()) ?? undefined
+    };
+    const precheck = planCardTotalPaid(snapshot, revolving.cardId, expected, paid, paymentAction, payOptions);
+    if (precheck.status !== 'ok') {
+      return { status: precheck.status, paid: precheck.paid, ...(precheck.error ? { error: precheck.error } : {}) };
+    }
     if (!precheck.next) return { status: 'ok', paid: precheck.paid };
 
     let result: CreditCardPaidKeyResult = { status: 'ok', paid: precheck.paid };
@@ -954,8 +1052,8 @@ export async function applyCreditCardPaidForKey(
         result = { status: 'cycle_mismatch', paid };
         return data;
       }
-      const plan = planCardTotalPaid(data, revolving.cardId, expected, paid, paymentAction);
-      result = { status: plan.status, paid: plan.paid };
+      const plan = planCardTotalPaid(data, revolving.cardId, expected, paid, paymentAction, payOptions);
+      result = { status: plan.status, paid: plan.paid, ...(plan.error ? { error: plan.error } : {}) };
       if (plan.status !== 'ok' || !plan.next) return data;
       return { ...data, plans: plan.next.plans, cycles: plan.next.cycles };
     });

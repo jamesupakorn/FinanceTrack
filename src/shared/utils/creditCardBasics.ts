@@ -99,8 +99,11 @@ export const PLAN_STATUS = {
 export const INTEREST_MODES = ['manual', 'calculated'] as const;
 export const CALC_METHODS = ['flat', 'effective'] as const;
 
-/** การตัดสินใจชำระของยอดหมุนเวียน — null = ยังไม่ตัดสินใจ (BR-CC-014) */
-export const PAYMENT_ACTIONS = ['full', 'minimum'] as const;
+/**
+ * การตัดสินใจชำระของยอดหมุนเวียน — null = ยังไม่ตัดสินใจ (BR-CC-014)
+ * 'partial' = ชำระบางส่วน (spec PP-1): มากกว่า/เท่ากับขั้นต่ำ แต่น้อยกว่ายอดเต็ม
+ */
+export const PAYMENT_ACTIONS = ['full', 'minimum', 'partial'] as const;
 
 /** ค่าเริ่มต้นของฟิลด์ยอดหมุนเวียน — ใส่ตอนอ่านเสมอ ไม่ต้อง migrate ข้อมูลเดิม (BR-CC-017) */
 export const DEFAULT_ANNUAL_RATE: number = 0;

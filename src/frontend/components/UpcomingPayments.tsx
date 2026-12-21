@@ -35,6 +35,8 @@ const UNPAID_PILL = `w-full min-h-11 rounded-full bg-accent px-space-3 py-space-
 const PAID_PILL = `inline-flex w-full min-h-11 items-center justify-center gap-space-1 rounded-full border-none bg-transparent px-space-3 py-space-2 text-center text-sm font-semibold text-pos tabular-nums ${FOCUS_RING}`;
 // คลาส Link สำหรับ "ช่องคลิกเพื่อดูรายละเอียด" ที่หุ้มเฉพาะบล็อกข้อมูล (ไม่ใช่ปุ่ม) — ใช้ร่วมกันทั้ง
 // UpcomingItem (installment/revolving) และ UpcomingCard เพื่อให้ปุ่มเดิมยังเป็น sibling ไม่ใช่ descendant ของ <a>
+// ลิงก์รองแบบ pill (ghost) — "ขั้นต่ำ / บางส่วน" ไปหน้าบัตร (OQ-PP-4)
+const SECONDARY_LINK_PILL = `inline-flex w-full min-h-11 items-center justify-center rounded-full border border-border-interactive bg-transparent px-space-3 py-space-2 text-center text-sm font-semibold text-secondary no-underline transition-colors duration-fast ease-graphite hover:bg-surface-3 ${FOCUS_RING}`;
 const INFO_LINK = `-m-space-2 flex flex-col gap-space-2 rounded-sm p-space-2 cursor-pointer no-underline transition-colors duration-fast ease-graphite hover:bg-surface-3 ${FOCUS_RING}`;
 
 type UpcomingEvent = ReturnType<typeof collectUpcomingPayments>['overdue'][number];
@@ -63,7 +65,6 @@ interface UpcomingPaymentsProps {
   pendingKeys?: string[];
   onToggleInstallment?: EventAction & PaidEventAction;
   onRevolvingFull?: EventAction;
-  onRevolvingMinimum?: EventAction;
   highlightedKey?: string | null;
   /** รายการบัตรเครดิตที่ชำระแล้วของเดือนที่เลือก (collectPaidCardPayments) — ไม่ผ่าน ListToolbar */
   paidEvents?: PaidEvent[];
@@ -78,7 +79,6 @@ interface UpcomingItemProps {
   pendingKeys: string[];
   onToggleInstallment?: EventAction;
   onRevolvingFull?: EventAction;
-  onRevolvingMinimum?: EventAction;
   highlighted: boolean;
   /** อยู่ในการ์ดบัตร: ไม่ซ้ำบรรทัดวันที่ (อยู่ที่หัวการ์ดแล้ว) */
   compact?: boolean;
@@ -107,7 +107,7 @@ function matchesFilter(event: Pick<UpcomingEvent, 'source'>, filter?: UpcomingFi
   return false; // dailyExpense / เงินออม ไม่มีเหตุการณ์ครบกำหนดโดยออกแบบ
 }
 
-function UpcomingItem({ event, pendingKeys, onToggleInstallment, onRevolvingFull, onRevolvingMinimum, highlighted, compact }: UpcomingItemProps) {
+function UpcomingItem({ event, pendingKeys, onToggleInstallment, onRevolvingFull, highlighted, compact }: UpcomingItemProps) {
   const busy = pendingKeys.includes(event.key);
   const typeLabel = event.source === 'installment' ? 'ผ่อนชำระ' : (event.source === 'revolving' ? 'ยอดหมุนเวียน' : 'รายจ่าย');
   const isOverdue = event.daysDiff < 0;
@@ -209,14 +209,12 @@ function UpcomingItem({ event, pendingKeys, onToggleInstallment, onRevolvingFull
           >
             {busy ? 'กำลังบันทึก...' : `จ่ายเต็มจำนวน ${formatCurrency(event.amount ?? 0)}`}
           </button>
-          <button
-            type="button"
-            className={`${UNPAID_PILL} ${busy ? 'opacity-60' : ''}`}
-            disabled={busy}
-            onClick={() => onRevolvingMinimum?.(event)}
-          >
-            จ่ายขั้นต่ำ
-          </button>
+          {/* OQ-PP-4: ขั้นต่ำ/บางส่วนต้องมีวันจ่าย (ดอกเบี้ยรายวัน) จึงไม่มีปุ่มด่วนที่นี่ — ลิงก์ไปบันทึกที่หน้าบัตร */}
+          {href && (
+            <Link href={href} className={SECONDARY_LINK_PILL}>
+              ขั้นต่ำ / บางส่วน — บันทึกที่หน้าบัตร
+            </Link>
+          )}
         </div>
       )}
     </div>
@@ -417,7 +415,6 @@ export default function UpcomingPayments({
   pendingKeys = [],
   onToggleInstallment,
   onRevolvingFull,
-  onRevolvingMinimum,
   highlightedKey,
   paidEvents,
   onRevolvingCancel,
@@ -494,7 +491,7 @@ export default function UpcomingPayments({
   const overdue = projection.items.filter(event => event.urgency === 'overdue');
   const dueToday = projection.items.filter(event => event.urgency === 'today');
   const dueSoon = projection.items.filter(event => event.urgency === 'soon');
-  const itemProps = { pendingKeys, onToggleInstallment, onRevolvingFull, onRevolvingMinimum, expanded, onToggleExpanded: toggleExpanded, paidCounts };
+  const itemProps = { pendingKeys, onToggleInstallment, onRevolvingFull, expanded, onToggleExpanded: toggleExpanded, paidCounts };
 
   const paidGroupEvents = (paidEvents ?? []).filter(event => matchesFilter(event, filter));
   const totalAfterFilter = overdue.length + dueToday.length + dueSoon.length;

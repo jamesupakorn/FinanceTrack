@@ -68,15 +68,23 @@ export function upcomingItemHref(event: {
   }
 
   if (event.source === 'revolving') {
-    const cardId = event.card?.id;
-    if (!cardId) return null;
-    if (event.cycleMonth && REVOLVING_MONTH_RE.test(event.cycleMonth)) {
-      return { pathname: '/credits', query: { card: cardId, focus: revolvingFocusKey(cardId, event.cycleMonth) } };
-    }
-    return { pathname: '/credits', query: { card: cardId } };
+    return revolvingCardHref(event.card, event.cycleMonth);
   }
 
   return null;
+}
+
+/**
+ * ปลายทางหน้าบัตรของรอบยอดหมุนเวียน — focus = revolvingFocusKey เมื่อ cycleMonth ถูกต้อง
+ * ใช้ทั้งลิงก์ของการ์ดและลิงก์ "ขั้นต่ำ/บางส่วน" (OQ-PP-4: บันทึกขั้นต่ำ/บางส่วนต้องมีวันจ่าย จึงทำที่หน้าบัตรเท่านั้น)
+ */
+export function revolvingCardHref(card: { id: string } | null | undefined, cycleMonth?: string): UrlObject | null {
+  const cardId = card?.id;
+  if (!cardId) return null;
+  if (cycleMonth && REVOLVING_MONTH_RE.test(cycleMonth)) {
+    return { pathname: '/credits', query: { card: cardId, focus: revolvingFocusKey(cardId, cycleMonth) } };
+  }
+  return { pathname: '/credits', query: { card: cardId } };
 }
 
 /** สร้างปลายทาง (href) ของการ์ดบัตรเครดิต (group) บน dashboard — ไม่มี focus */

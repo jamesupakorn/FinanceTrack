@@ -2,13 +2,20 @@
  * API: /api/credit-cards/revolving
  * จัดการยอดใช้จ่ายหมุนเวียนของบัตร (per-card per-month, เก็บแบบ sparse)
  * - GET    : cycle ที่ derive แล้ว กรองด้วย cardId / month ได้
+ *            `basis=1` (+ cardId + month): เพิ่ม paymentBasis (derive) ให้แถวของเดือนนั้นเท่านั้น สำหรับพรีวิว
+ *            ดอกเบี้ยรายวันของ dialog (spec PP-9) · ไม่ส่ง basis = response เหมือนเดิมทุกไบต์
  * - POST   : ถูกถอดแล้ว — คืน 400 `newSpend_removed` เสมอ (spec-credit-card-spend §4.2 / Q1)
  *            ยอดใช้จ่ายของเดือนมาจากรายการไม่ผ่อน /api/credit-cards/spend-items (SPEND-2)
- * - PATCH  : บันทึกการตัดสินใจชำระ ('full' | 'minimum' | null) และ/หรือแคชแบคของเดือน (cashbackAmount)
+ * - PATCH  : บันทึกการตัดสินใจชำระ ('full' | 'minimum' | 'partial' | null) และ/หรือแคชแบคของเดือน (cashbackAmount)
  *            แบบ partial-merge: เขียนเฉพาะ key ที่ส่งมา — PATCH แคชแบคอย่างเดียวไม่แตะ paymentAction /
- *            paidAt / paidSource / newSpend; คำขอที่ไม่มีทั้งสอง key = ล้าง paymentAction แบบเดิม;
- *            cashbackAmount ว่าง ('' / null) = ไม่เปลี่ยนค่าที่เก็บไว้ (BR-CC-032)
+ *            paidAt / paidSource / newSpend / paymentAmount / paymentDate / interestMethod; คำขอที่ไม่มีทั้งสอง key
+ *            = ล้าง paymentAction แบบเดิม; cashbackAmount ว่าง ('' / null) = ไม่เปลี่ยนค่าที่เก็บไว้ (BR-CC-032)
  *            แคชแบคเข้าได้ทาง PATCH เท่านั้น · cycle ที่ PATCH สร้างใหม่ไม่มี newSpend แล้ว (อ่านเป็น 0)
+ *            spec PP-4/PP-5: minimum/partial ต้องมี paymentDate (partial ต้องมี paymentAmount ด้วย) ตรวจด้วย
+ *            validateRevolvingPayment บนสายที่ rebuild จากข้อมูลที่เก็บไว้ (หลังใช้แคชแบคของคำขอเดียวกัน, OQ-PP-10)
+ *            มี action เดิมแล้ว + ขอ action/ยอด/วันที่ที่ต่าง = 409 undo_required · คำขอเดิมซ้ำ = 200 ไม่เขียน
+ *            ตรวจกับ snapshot ก่อนเรียก updateUserCreditData (ไม่ bump updatedAt เมื่อปฏิเสธ/no-op, H-1)
+ *            ยกเลิก (null) = ลบ key paymentAmount/paymentDate/interestMethod (ไม่เขียน null, H-2)
  * - DELETE : ลบ cycle ที่เก็บไว้ของเดือนนั้น (เดือนถัด ๆ ไป derive ใหม่เอง)
  *
  * ทุก handler: assertUserId → store เท่านั้น ไม่มีข้อยกเว้น (BR-CC-001)
@@ -19,7 +26,8 @@
  *   client ส่ง carriedBalance / totalDue / minPaymentDue / interest / closingBalance /
  *   amountDue / paidAmount มาก็ไม่มีผล — โค้ดนี้ไม่เคยอ่านฟิลด์เหล่านั้นเลย
  *   ที่เก็บจริงมีแค่ { id, cardId, month, newSpend, cashbackAmount, paymentAction, paidAt, paidSource,
- *   createdAt, updatedAt } — cashbackAmount ไม่มีในแถวที่ POST สร้าง/แถวเก่า (อ่านเป็น 0, BR-CC-028)
+ *   paymentAmount?, paymentDate?, interestMethod?, createdAt, updatedAt } — cashbackAmount ไม่มีในแถวที่ POST
+ *   สร้าง/แถวเก่า (อ่านเป็น 0, BR-CC-028) · paymentAmount ของ minimum = m ของ server เสมอ (ไม่อ่านจาก client)
  */
 
 import crypto from 'crypto';
@@ -39,7 +47,21 @@ import {
   isLoanCardType,
   MAX_REVOLVING_CYCLES_PER_CARD
 } from '../../../src/shared/utils/creditCardUtils';
-import { buildRevolvingCyclesForData } from '../../../src/shared/utils/creditCardRevolving';
+import {
+  buildRevolvingCyclesForData,
+  collectRevolvingPurchases,
+  normaliseCardDefaults,
+  type CardLike
+} from '../../../src/shared/utils/creditCardRevolving';
+import {
+  buildRevolvingPaymentBasis,
+  buildRevolvingPaymentErrorDetail,
+  buildRevolvingPaymentFields,
+  compareRevolvingPaymentRequest,
+  omitRevolvingPaymentKeys,
+  validateRevolvingPayment
+} from '../../../src/shared/utils/revolvingDailyInterest';
+import { toBangkokDateKey } from '../../../src/shared/utils/savingsLedger';
 import { withAudit } from '../../../lib/auditedMutation';
 
 const MONTH_KEY_RE = /^\d{4}-\d{2}$/;
@@ -178,11 +200,163 @@ async function handleGet(req: NextApiRequest, res: NextApiResponse, userId: stri
   const cardChains = buildCardChains(data, asOfMonth);
   const { cycles, truncated } = materialise(data, cardChains, { cardId, month });
 
+  // PP-9: opt-in เท่านั้น — สายเดียวกับที่ PATCH ใช้ตรวจ (throughMonth = month, H-11) จึงพรีวิว == ผลบันทึก
+  const wantsBasis = req.query.basis === '1' && Boolean(cardId) && MONTH_KEY_RE.test(month);
+  const basisCard = wantsBasis ? data.cards.find(card => card?.id === cardId) : undefined;
+  const responseCycles = basisCard && !isLoanCardType(basisCard.cardType)
+    ? cycles.map(cycle => (cycle.month === month
+      ? { ...cycle, paymentBasis: buildPaymentBasisFor(data, basisCard, month, cycle, requestToday()) }
+      : cycle))
+    : cycles;
+
   return res.status(200).json({
-    cycles,
+    cycles: responseCycles,
     truncated,
     summary: summariseAll(data, asOfMonth, cardChains)
   });
+}
+
+/** วันที่ Asia/Bangkok ของ request ('YYYY-MM-DD') — เรียกครั้งเดียวต่อ request แล้วส่งต่อ (H-3) */
+function requestToday(): string {
+  return toBangkokDateKey(new Date()) ?? '';
+}
+
+type ChainRow = ReturnType<typeof buildRevolvingCyclesForData>[number];
+
+/** preview basis ของรอบ month จากแถวของสาย (throughMonth = month) และรายการซื้อของรอบนั้น (PP-9) */
+function buildPaymentBasisFor(data: CreditData, card: CardLike, month: string, row: ChainRow | null, today: string) {
+  return buildRevolvingPaymentBasis({
+    annualRate: normaliseCardDefaults(card).annualRate,
+    statementDay: card.statementDay,
+    month,
+    row,
+    purchases: collectRevolvingPurchases(card.id ?? '', data.spendItems, month),
+    today
+  });
+}
+
+type PatchIntent = {
+  cardId: string;
+  month: string;
+  applyAction: boolean;
+  paymentAction: 'full' | 'minimum' | 'partial' | null;
+  applyCashback: boolean;
+  cashbackAmount: number | undefined;
+  paymentAmount: unknown;
+  paymentDate: unknown;
+  today: string;
+};
+
+type PatchDecision =
+  | { kind: 'fail'; status: number; body: Record<string, unknown> }
+  | { kind: 'noop' }
+  | { kind: 'write'; data: CreditData };
+
+/**
+ * ตัดสิน PATCH หนึ่งครั้งบนข้อมูลชุดหนึ่ง (ฟังก์ชันล้วน) — ใช้ทั้งกับ snapshot ก่อนเขียน และซ้ำในตัว updater (H-1)
+ * ลำดับ: บัตร → ยกเลิกก่อน (undo_required / คำขอเดิมซ้ำ) → เพดาน cycle → PP-4 → เขียน
+ * OQ-PP-10: ตรวจ PP-4 กับยอดหลังใช้แคชแบคของคำขอเดียวกัน · แคชแบคยังถูกเขียนแม้ส่วน action เป็นคำขอเดิมซ้ำ
+ */
+function decidePatch(data: CreditData, intent: PatchIntent, now: string): PatchDecision {
+  const { cardId, month, applyAction, paymentAction, applyCashback, cashbackAmount } = intent;
+  const card = data.cards.find(item => item?.id === cardId);
+  if (!card) return { kind: 'fail', status: 404, body: { error: 'card not found' } };
+
+  const index = data.cycles.findIndex(cycle => cycle?.cardId === cardId && cycle?.month === month);
+  const stored = index === -1 ? null : data.cycles[index];
+  const storedAction = stored && isValidPaymentAction(stored.paymentAction) ? (stored.paymentAction ?? null) : null;
+
+  // ยกเลิกก่อน (PP-4): action เดิมที่ไม่ใช่ null + คำขอ action ที่ไม่ใช่ null
+  let writeAction = applyAction;
+  if (applyAction && paymentAction !== null && stored && storedAction !== null) {
+    const comparison = compareRevolvingPaymentRequest(stored, {
+      action: paymentAction,
+      paymentAmount: intent.paymentAmount,
+      paymentDate: intent.paymentDate
+    });
+    if (comparison === 'differs') {
+      return {
+        kind: 'fail',
+        status: 409,
+        body: { error: 'undo_required', message: 'บันทึกการชำระยอดหมุนเวียนของรอบนี้แล้ว — กดยกเลิกการชำระก่อน แล้วบันทึกใหม่' }
+      };
+    }
+    // คำขอเดิมซ้ำ: ไม่เขียนส่วน action (ไม่ bump updatedAt ถ้าไม่มีอะไรอื่นให้เขียน)
+    writeAction = false;
+  }
+  if (!writeAction && !applyCashback) return { kind: 'noop' };
+
+  // เดือนที่มีแต่ยอดยกมา (ยังไม่เคยบันทึก) ต้องกดชำระได้ → สร้าง cycle ใหม่โดยไม่เขียน newSpend (อ่านเป็น 0 · spec-credit-card-spend DATA_MODEL)
+  if (index === -1 && countStoredCycles(data.cycles, cardId) >= MAX_REVOLVING_CYCLES_PER_CARD) {
+    return {
+      kind: 'fail',
+      status: 409,
+      body: { error: `บันทึกยอดหมุนเวียนได้สูงสุด ${MAX_REVOLVING_CYCLES_PER_CARD} เดือนต่อบัตร` }
+    };
+  }
+
+  // แคชแบคของคำขอนี้ (ถ้ามี) ก่อน — ตามด้วย action
+  const cycles = [...data.cycles];
+  if (index === -1) {
+    cycles.push({
+      id: generateCycleId(),
+      cardId,
+      month,
+      // ทุกแถวที่ PATCH สร้างเริ่มด้วย cashbackAmount (0 เมื่อไม่ได้ส่งมา)
+      cashbackAmount: cashbackAmount ?? 0,
+      paymentAction: null,
+      paidAt: null,
+      paidSource: null,
+      createdAt: now,
+      updatedAt: now
+    });
+  } else if (applyCashback) {
+    cycles[index] = { ...cycles[index], cashbackAmount, updatedAt: now };
+  }
+  const cycleIndex = index === -1 ? cycles.length - 1 : index;
+
+  if (writeAction) {
+    let paymentFields: ReturnType<typeof buildRevolvingPaymentFields> | null = null;
+    if (paymentAction !== null) {
+      // PP-4 บนสายที่ rebuild จากข้อมูลที่เก็บไว้ + แคชแบคของคำขอนี้ (throughMonth = month, H-11)
+      const withCashback = { ...data, cycles };
+      const chain = buildRevolvingCyclesForData(card, withCashback, { throughMonth: month });
+      const row = chain.find(item => item.month === month) || null;
+      const basis = buildPaymentBasisFor(withCashback, card, month, row, intent.today);
+      const validation = validateRevolvingPayment(basis, {
+        action: paymentAction,
+        paymentAmount: intent.paymentAmount,
+        paymentDate: intent.paymentDate
+      });
+      if (!validation.ok) {
+        const detail = buildRevolvingPaymentErrorDetail(basis, validation);
+        return {
+          kind: 'fail',
+          status: 400,
+          body: {
+            error: detail.code,
+            message: detail.message,
+            ...(detail.field ? { field: detail.field } : {}),
+            minPaymentDue: detail.minPaymentDue,
+            totalDue: detail.totalDue,
+            dateMin: detail.dateMin,
+            dateMax: detail.dateMax
+          }
+        };
+      }
+      paymentFields = buildRevolvingPaymentFields(paymentAction, validation);
+    }
+    // merge: เขียนเฉพาะฟิลด์ที่คำขอนี้เกี่ยวข้อง · ตัด key รายวันเดิมออกเสมอ (ยกเลิก = ลบ key, H-2)
+    cycles[cycleIndex] = {
+      ...omitRevolvingPaymentKeys(cycles[cycleIndex]),
+      paymentAction,
+      paidAt: paymentAction ? now : null,
+      paidSource: paymentAction ? 'credit_card' : null,
+      ...(paymentFields ?? {}),
+      updatedAt: now
+    };
+  }
+  return { kind: 'write', data: { ...data, cycles } };
 }
 
 /**
@@ -215,13 +389,16 @@ async function handlePatch(req: NextApiRequest, res: NextApiResponse, userId: st
     return res.status(400).json({ error: 'cardId and month required' });
   }
   if (applyAction && !isValidPaymentAction(paymentAction)) {
-    return res.status(400).json({ error: 'paymentAction ต้องเป็น full, minimum หรือ null' });
+    return res.status(400).json({ error: 'paymentAction ต้องเป็น full, minimum, partial หรือ null' });
   }
   if (applyCashback && !isValidCashbackAmount(rawCashback)) {
     const message = 'แคชแบคต้องเป็นตัวเลขไม่ติดลบ';
     return res.status(400).json({ error: message, errors: { cashbackAmount: message } });
   }
-  const ownedCard = await findOwnedCard(userId, cardId);
+  // H-1: อ่าน snapshot ครั้งเดียว — ใช้ตรวจสิทธิ์ ประเภทบัตร และตัดสินคำขอทั้งหมดก่อนเรียก updateUserCreditData
+  // (store bump updatedAt ทุกครั้งที่ถูกเรียก แม้ updater คืนค่าเดิม) ตัว updater ตัดสินซ้ำกับข้อมูลล่าสุดอีกครั้ง
+  const snapshot = await getUserCreditData(userId);
+  const ownedCard = snapshot.cards.find(card => card?.id === cardId) ?? null;
   if (!ownedCard) {
     return res.status(404).json({ error: 'card not found' });
   }
@@ -231,64 +408,36 @@ async function handlePatch(req: NextApiRequest, res: NextApiResponse, userId: st
   }
   // ไม่มีอะไรให้เขียน (เช่น ส่ง cashbackAmount ว่างมาอย่างเดียว) → ไม่แตะเอกสาร ไม่ bump updatedAt (D-5)
   if (!applyAction && !applyCashback) {
-    return respondWithCardChain(res, await getUserCreditData(userId), cardId, month);
+    return respondWithCardChain(res, snapshot, cardId, month);
   }
-  const cashbackAmount = applyCashback ? round2(toAmount(rawCashback)) : undefined;
+  const intent: PatchIntent = {
+    cardId,
+    month,
+    applyAction,
+    paymentAction: applyAction ? paymentAction : null,
+    applyCashback,
+    cashbackAmount: applyCashback ? round2(toAmount(rawCashback)) : undefined,
+    // อ่านเฉพาะเมื่อ action เป็น minimum (วันที่) / partial (ยอด + วันที่) — ค่าเงินอื่นใน body ไม่ถูกอ่านเลย
+    paymentAmount: paymentAction === 'partial' ? body.paymentAmount : undefined,
+    paymentDate: paymentAction === 'partial' || paymentAction === 'minimum' ? body.paymentDate : undefined,
+    // H-3: วันที่ Asia/Bangkok ครั้งเดียวต่อ request ใช้ทั้ง snapshot และในตัว updater
+    today: requestToday()
+  };
+
+  const precheck = decidePatch(snapshot, intent, new Date().toISOString());
+  if (precheck.kind === 'fail') return res.status(precheck.status).json(precheck.body);
+  if (precheck.kind === 'noop') return respondWithCardChain(res, snapshot, cardId, month);
 
   let failure: { status: number; body: Record<string, unknown> } | null = null;
 
   const data = await updateUserCreditData(userId, (data) => {
-    const card = data.cards.find(item => item?.id === cardId);
-    if (!card) {
-      failure = { status: 404, body: { error: 'card not found' } };
+    const decision = decidePatch(data, intent, new Date().toISOString());
+    if (decision.kind === 'fail') {
+      failure = { status: decision.status, body: decision.body };
       return data;
     }
-
-    const now = new Date().toISOString();
-    const index = data.cycles.findIndex(cycle => cycle?.cardId === cardId && cycle?.month === month);
-
-    // เดือนที่มีแต่ยอดยกมา (ยังไม่เคยบันทึก) ต้องกดชำระได้ → สร้าง cycle ใหม่โดยไม่เขียน newSpend (อ่านเป็น 0 · spec-credit-card-spend DATA_MODEL)
-    if (index === -1) {
-      if (countStoredCycles(data.cycles, cardId) >= MAX_REVOLVING_CYCLES_PER_CARD) {
-        failure = {
-          status: 409,
-          body: { error: `บันทึกยอดหมุนเวียนได้สูงสุด ${MAX_REVOLVING_CYCLES_PER_CARD} เดือนต่อบัตร` }
-        };
-        return data;
-      }
-      return {
-        ...data,
-        cycles: [...data.cycles, {
-          id: generateCycleId(),
-          cardId,
-          month,
-          // ทุกแถวที่ PATCH สร้างเริ่มด้วย cashbackAmount (0 เมื่อไม่ได้ส่งมา)
-          cashbackAmount: cashbackAmount ?? 0,
-          // paymentAction เป็น null เสมอเมื่อ !applyAction (กำหนดไว้ด้านบน)
-          paymentAction,
-          paidAt: paymentAction ? now : null,
-          paidSource: paymentAction ? 'credit_card' : null,
-          createdAt: now,
-          updatedAt: now
-        }]
-      };
-    }
-
-    // merge: เขียนเฉพาะฟิลด์ที่คำขอนี้เกี่ยวข้อง ที่เหลือคงค่าเดิมผ่าน spread
-    const cycles = [...data.cycles];
-    cycles[index] = {
-      ...cycles[index],
-      ...(applyAction
-        ? {
-          paymentAction,
-          paidAt: paymentAction ? now : null,
-          paidSource: paymentAction ? 'credit_card' : null
-        }
-        : {}),
-      ...(applyCashback ? { cashbackAmount } : {}),
-      updatedAt: now
-    };
-    return { ...data, cycles };
+    // no-op ในตัว updater เกิดได้เฉพาะเมื่อข้อมูลเปลี่ยนระหว่างทาง (ยอมรับการ bump updatedAt ในกรณีนี้)
+    return decision.kind === 'write' ? decision.data : data;
   });
 
   const failureResponse = failure as { status: number; body: Record<string, unknown> } | null;

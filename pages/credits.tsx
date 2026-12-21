@@ -51,7 +51,6 @@ import AddCardExpenseSheet, {
   type SpendDialogCard
 } from '../src/frontend/components/AddCardExpenseSheet';
 import type { CreditSpendItem } from '../src/shared/utils/frontend/apiUtils';
-import type { CurrentCycle } from '../src/shared/utils/frontend/useRevolvingCycle';
 
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
 
@@ -861,28 +860,8 @@ export default function CreditCardsPage() {
   };
 
   // ------------------------------------------------------- revolving actions
-
-  /**
-   * จ่ายขั้นต่ำต้องยืนยันก่อน เพราะมันสร้างหนี้ยกไปเดือนหน้าพร้อมดอกเบี้ย
-   * (จ่ายเต็มไม่ต้องยืนยัน เพราะย้อนกลับได้ใน 1 แตะ)
-   */
-  const handleConfirmMinimum = useCallback(({ card, cycle, onConfirm }: {
-    card?: { name?: string } | null;
-    cycle?: CurrentCycle | null;
-    onConfirm?: () => void | Promise<void>;
-  }) => {
-    // ตัวเลขทุกตัวมาจาก minimumPreview ที่ server คำนวณให้ — หน้านี้ไม่คำนวณเงินเอง
-    const preview = cycle?.minimumPreview || { remaining: 0, interest: 0, closingBalance: 0 };
-    setConfirmState({
-      title: `จ่ายขั้นต่ำ · ${card?.name || ''}`.trim(),
-      message: `จ่าย ${formatCurrency(cycle?.minPaymentDue ?? 0)} ฿ วันนี้ · ยอด ${formatCurrency(preview.remaining)} ฿ จะถูกยกไปเดือนหน้าพร้อมดอกเบี้ย ${formatCurrency(preview.interest)} ฿ (รวม ${formatCurrency(preview.closingBalance)} ฿)`,
-      confirmLabel: 'ยืนยันจ่ายขั้นต่ำ',
-      onConfirm: async () => {
-        setConfirmState(null);
-        await onConfirm?.();
-      }
-    });
-  }, []);
+  // จ่ายขั้นต่ำ/บางส่วนยืนยันผ่าน RevolvingPaymentDialog ใน CardPayNextSummary (วันที่ + พรีวิวดอกเบี้ยรายวัน, spec PP-8)
+  // หน้านี้จึงไม่ใช้ minimumPreview (วิธีรายเดือน) อีกต่อไป (AC-PP-UX-2)
 
   /** ติ๊กชำระแบบ optimistic — ล้มเหลวแล้วย้อนสถานะกลับพร้อม toast */
   const handleToggleInstallment = async (planId: string, installmentNo: number, paid: boolean, pendingKey: string): Promise<void> => {
@@ -961,7 +940,6 @@ export default function CreditCardsPage() {
             onDeletePlan={handleDeletePlan}
             onToggleInstallment={handleToggleInstallment}
             onLoanAction={handleOpenLoanAction}
-            onConfirmMinimum={handleConfirmMinimum}
             onRevolvingChanged={() => loadData({ silent: true })}
           />
         ) : (

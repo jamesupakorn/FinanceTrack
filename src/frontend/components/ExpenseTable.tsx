@@ -27,7 +27,8 @@ import {
   getDaysInMonth,
   formatMonthKeyTH
 } from '../../shared/utils/dateUtils';
-import { isCreditCardRowKey, isRevolvingRowKey, buildRevolvingRowKey, formatIsoDateTH, isValidPurchaseDate, isCardType, isLoanCardType, CARD_TYPE_LABELS } from '../../shared/utils/creditCardUtils';
+import { isCreditCardRowKey, isRevolvingRowKey, buildRevolvingRowKey, parseRevolvingRowKey, formatIsoDateTH, isValidPurchaseDate, isCardType, isLoanCardType, CARD_TYPE_LABELS } from '../../shared/utils/creditCardUtils';
+import { readRevolvingPaymentFailure, type RevolvingPaymentSubmitOutcome } from '../../shared/utils/frontend/revolvingPaymentErrors';
 import { isSavingsLoanRepaymentRowKey } from '../../shared/utils/savingsLedger';
 import { toBankAccountNames } from '../../shared/utils/bankAccountShape';
 import { compareListValues, matchesListQuery } from '../../shared/utils/frontend/listView';
@@ -43,7 +44,7 @@ import { useListCriteria } from '../contexts/ListViewContext';
 import { showToast } from '../../shared/utils/frontend/toast';
 import { buildDraftSnapshot, isDraftRow, type DraftSnapshot } from '../../shared/utils/frontend/draftRows';
 import { Icons } from './Icons';
-import CardTotalPaymentDialog from './CardTotalPaymentDialog';
+import CardTotalPaymentDialog, { type CardTotalPaymentAction, type CardTotalPaymentInput } from './CardTotalPaymentDialog';
 import CardExpenseDetailsDialog from './CardExpenseDetailsDialog';
 import LoanInstallmentActionDialog, {
   type LoanInstallmentAction,
@@ -614,20 +615,32 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
     }
   };
 
-  const confirmCardPayment = async (action?: 'full' | 'minimum') => {
+  const confirmCardPayment = async (
+    action?: CardTotalPaymentAction,
+    payment?: CardTotalPaymentInput
+  ): Promise<RevolvingPaymentSubmitOutcome | void> => {
     if (!cardPayment || pendingPaidRef.current.has(cardPayment.key)) return;
     const { key, month, paid, cycleMonth } = cardPayment;
     setPendingPaid(key, true);
     try {
       // cycleMonth = staleness guard (DP-4) — server คำนวณรอบบิลเองเสมอ
-      await expenseAPI.setPaid(month, key, paid, undefined, action, cycleMonth);
+      // PP-6: ยอด/วันที่ส่งเฉพาะ minimum/partial (apiUtils กรองตาม action) — server ตรวจ/คำนวณเงินเองทั้งหมด
+      if (payment) await expenseAPI.setPaid(month, key, paid, undefined, action, cycleMonth, payment);
+      else await expenseAPI.setPaid(month, key, paid, undefined, action, cycleMonth);
       await refreshCardRows(month);
       setCardPayment(null);
       onSaved?.();
+      return { ok: true };
     } catch (error) {
       const failure = error as (Error & { status?: number; code?: string }) | null;
-      if (failure?.status === 409 && failure.code === 'cycle_mismatch') {
-        // ตั้งค่ารอบบิลของบัตรเปลี่ยนระหว่าง GET กับ PATCH — ไม่มีอะไรถูกเขียน โหลดแถวบัตรใหม่แล้วแจ้งข้อความจาก server
+      // PP-4 400 ของ minimum/partial: แสดงใต้ช่องใน dialog (dialog ยังเปิด ไม่มีอะไรถูกเขียน งวดผ่อนก็ไม่ถูกจ่าย)
+      if (failure?.status === 400 && (action === 'minimum' || action === 'partial')) {
+        const outcome = readRevolvingPaymentFailure(error);
+        if (outcome.kind !== 'closed') return outcome;
+      }
+      if (failure?.status === 409 && (failure.code === 'cycle_mismatch' || failure.code === 'undo_required')) {
+        // cycle_mismatch: ตั้งค่ารอบบิลของบัตรเปลี่ยนระหว่าง GET กับ PATCH · undo_required: หน้าเก่า (อีกแท็บบันทึกการชำระแล้ว)
+        // ไม่มีอะไรถูกเขียน — ปิด dialog โหลดแถวบัตรใหม่แล้วแจ้งข้อความจาก server (AC-PP-UX-10)
         setCardPayment(null);
         showToast(failure.message || 'ข้อมูลรอบบิลของบัตรเปลี่ยนแล้ว กรุณาโหลดหน้านี้ใหม่', 'error');
         try {
@@ -635,9 +648,10 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
         } catch (refreshError) {
           console.error('Error reloading credit-card rows:', refreshError);
         }
-        return;
+        return { ok: false, kind: 'closed', code: failure.code };
       }
       showToast(error instanceof Error ? error.message : 'บันทึกสถานะบัตรไม่สำเร็จ กรุณาโหลดข้อมูลใหม่', 'error');
+      return { ok: false, kind: 'closed' };
     } finally {
       setPendingPaid(key, false);
     }
@@ -1166,6 +1180,11 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
         row={{ name: cardPayment.row.name || 'บัตรเครดิต', breakdown: cardPayment.row.breakdown }}
         paid={cardPayment.paid}
         busy={pendingPaidKeys.includes(cardPayment.key)}
+        basisSource={(() => {
+          // PP-9: บัตรจากคีย์ ccr_ + รอบบิลของแถว (cycleMonth) — ใช้โหลดพรีวิวเท่านั้น ไม่ใช่ข้อมูลเงิน
+          const parsed = parseRevolvingRowKey(cardPayment.key);
+          return parsed && cardPayment.cycleMonth ? { cardId: parsed.cardId, month: cardPayment.cycleMonth } : null;
+        })()}
         onCancel={() => setCardPayment(null)}
         onConfirm={confirmCardPayment}
       />}

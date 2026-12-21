@@ -16,8 +16,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildRevolvingRowKey, getCardDueMonth, isValidCashbackAmount } from '../creditCardUtils';
 import type { buildRevolvingCycles } from '../creditCardUtils';
 import { creditCardAPI, expenseAPI } from './apiUtils';
-import { parseAndFormat } from './numberUtils';
+import { formatCurrency, parseAndFormat } from './numberUtils';
 import { showToast } from './toast';
+import { readRevolvingPaymentFailure, type RevolvingPaymentSubmitOutcome } from './revolvingPaymentErrors';
 
 export type RevolvingCycle = ReturnType<typeof buildRevolvingCycles>[number];
 
@@ -45,11 +46,11 @@ interface RevolvingResponse {
   truncated?: boolean;
 }
 
-export type ConfirmMinimumHandler = (params: {
-  card: RevolvingCard;
-  cycle: CurrentCycle;
-  onConfirm: () => void | Promise<void>;
-}) => void;
+/** ยอด/วันที่ที่ผู้ใช้กรอกใน RevolvingPaymentDialog (PP-5) — server ตรวจและคำนวณเงินเองทั้งหมด */
+export interface RevolvingPaymentInput {
+  paymentAmount?: string;
+  paymentDate: string;
+}
 
 export interface UseRevolvingCycleOptions {
   card: RevolvingCard | null | undefined;
@@ -58,7 +59,6 @@ export interface UseRevolvingCycleOptions {
   refreshKey?: number;
   /** เรียกหลัง action (จ่าย/ยกเลิก/แคชแบค) สำเร็จ — ให้หน้าโหลดข้อมูลบัตรใหม่ */
   onChanged?: () => void;
-  onConfirmMinimum?: ConfirmMinimumHandler;
 }
 
 export const EMPTY_CYCLE: CurrentCycle = {
@@ -91,7 +91,11 @@ export interface RevolvingCycleState {
   focusCashback: () => void;
   blurCashback: (rawValue: string) => void;
   payFull: () => Promise<void>;
-  payMinimum: () => void;
+  /**
+   * บันทึกขั้นต่ำ/บางส่วนพร้อมวันที่ (PP-5) — เรียกจาก RevolvingPaymentDialog เท่านั้น
+   * 400 คืนเป็น outcome ให้ dialog แสดงใต้ช่อง · 409/อื่น ๆ toast ข้อความ server + รีเฟรชแบบ silent
+   */
+  payRevolving: (action: 'minimum' | 'partial', payment: RevolvingPaymentInput) => Promise<RevolvingPaymentSubmitOutcome>;
   undoPayment: () => Promise<void>;
   retry: () => void;
 }
@@ -100,8 +104,7 @@ export function useRevolvingCycle({
   card,
   month,
   refreshKey = 0,
-  onChanged,
-  onConfirmMinimum
+  onChanged
 }: UseRevolvingCycleOptions): RevolvingCycleState {
   const [cycles, setCycles] = useState<RevolvingCycle[]>([]);
   const [truncated, setTruncated] = useState(false);
@@ -121,8 +124,6 @@ export function useRevolvingCycle({
   const cashbackFocusedRef = useRef(false);
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
-  const onConfirmMinimumRef = useRef(onConfirmMinimum);
-  onConfirmMinimumRef.current = onConfirmMinimum;
 
   const statementDay = card?.statementDay;
   const dueDay = card?.dueDay;
@@ -248,20 +249,37 @@ export function useRevolvingCycle({
     'บันทึกการชำระไม่สำเร็จ'
   );
 
-  // จ่ายขั้นต่ำ = สร้างหนี้ก้อนใหม่ จึงต้องยืนยันก่อน ต่างจากจ่ายเต็มที่ย้อนกลับได้ใน 1 แตะ
-  const payMinimum = () => {
-    if (!card) return;
-    const confirmAction = () => runAction(
-      () => creditCardAPI.setRevolvingAction(card.id, month, 'minimum'),
-      'บันทึกจ่ายขั้นต่ำแล้ว',
-      'บันทึกการชำระไม่สำเร็จ'
-    );
-    const confirm = onConfirmMinimumRef.current;
-    if (typeof confirm === 'function') {
-      confirm({ card, cycle: currentCycle, onConfirm: confirmAction });
-      return;
+  // ขั้นต่ำ/บางส่วน = สร้างหนี้ยกไปพร้อมดอกเบี้ยรายวัน จึงยืนยันผ่าน dialog ที่มีวันที่และพรีวิว (UX_SPEC PP)
+  const payRevolving = async (
+    action: 'minimum' | 'partial',
+    payment: RevolvingPaymentInput
+  ): Promise<RevolvingPaymentSubmitOutcome> => {
+    if (!cardId) return { ok: false, kind: 'closed' };
+    const startedKey = dataKeyRef.current;
+    setBusy(true);
+    try {
+      const response = await creditCardAPI.setRevolvingAction(cardId, month, action, payment);
+      if (dataKeyRef.current === startedKey) {
+        applyChain(response);
+        const total = await readCardTotal();
+        if (dataKeyRef.current === startedKey) setCardTotal(total);
+      }
+      showToast(action === 'partial'
+        ? `บันทึกชำระบางส่วนแล้ว · ${formatCurrency(payment.paymentAmount ?? 0)} ฿`
+        : 'บันทึกชำระขั้นต่ำแล้ว');
+      onChangedRef.current?.();
+      return { ok: true };
+    } catch (error) {
+      const outcome = readRevolvingPaymentFailure(error);
+      if (outcome.kind === 'closed') {
+        // 409 undo_required (หน้าเก่า) / อื่น ๆ: แจ้งข้อความ server แล้วโหลดใหม่แบบ silent ให้ปุ่มยกเลิกโผล่ (AC-PP-UX-10)
+        showToast(outcome.message || 'บันทึกการชำระไม่สำเร็จ', 'error');
+        setRetryTick(value => value + 1);
+      }
+      return outcome;
+    } finally {
+      setBusy(false);
     }
-    void confirmAction();
   };
 
   const undoPayment = (): Promise<void> => runAction(
@@ -288,7 +306,7 @@ export function useRevolvingCycle({
     focusCashback,
     blurCashback,
     payFull,
-    payMinimum,
+    payRevolving,
     undoPayment,
     retry
   };
