@@ -261,11 +261,19 @@ export function useRevolvingCycle({
       const response = await creditCardAPI.setRevolvingAction(cardId, month, action, payment);
       if (dataKeyRef.current === startedKey) {
         applyChain(response);
-        const total = await readCardTotal();
-        if (dataKeyRef.current === startedKey) setCardTotal(total);
+        // บันทึกสำเร็จแล้ว: ถ้าอ่านยอดรวมบัตรซ้ำไม่ได้ ห้ามแสดง error ทับว่าบันทึกไม่สำเร็จ (ข้อมูลฝั่ง server ถูกเขียนแล้ว)
+        try {
+          const total = await readCardTotal();
+          if (dataKeyRef.current === startedKey) setCardTotal(total);
+        } catch {
+          setRetryTick(value => value + 1);
+        }
       }
+      // แสดงยอดที่ server เก็บจริง (ไม่ใช่ข้อความที่พิมพ์) — fallback เป็นค่าที่พิมพ์เมื่อ response ไม่มีแถวของเดือนนี้
+      const storedCycle = Array.isArray(response?.cycles) ? (response.cycles as RevolvingCycle[]).find((item: RevolvingCycle) => item.month === month) : undefined;
+      const typedAmount = Number(String(payment.paymentAmount ?? '0').replace(/,/g, '')) || 0;
       showToast(action === 'partial'
-        ? `บันทึกชำระบางส่วนแล้ว · ${formatCurrency(payment.paymentAmount ?? 0)} ฿`
+        ? `บันทึกชำระบางส่วนแล้ว · ${formatCurrency(storedCycle?.paidAmount ?? typedAmount)} ฿`
         : 'บันทึกชำระขั้นต่ำแล้ว');
       onChangedRef.current?.();
       return { ok: true };
