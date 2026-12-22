@@ -37,6 +37,13 @@ import {
   type CardType
 } from './creditCardBasics';
 import { END_OF_MONTH_DUE_DAY } from './dateUtils';
+import {
+  computeRevolvingDailyInterest,
+  daysBetweenDateKeys,
+  resolveRevolvingStatementWindow,
+  toRevolvingPurchase,
+  type RevolvingPurchase
+} from './revolvingDailyInterest';
 import { isBankIssuerKey, type BankIssuerKey } from './creditCardBankCatalog';
 
 // ---------------------------------------------------------------------------
@@ -45,8 +52,8 @@ import { isBankIssuerKey, type BankIssuerKey } from './creditCardBankCatalog';
 // creditCardAmortization.ts's ScheduleRow/ScheduleSummary)
 // ---------------------------------------------------------------------------
 
-/** การตัดสินใจชำระของยอดหมุนเวียน — null = ยังไม่ตัดสินใจ (BR-CC-014) */
-type PaymentAction = 'full' | 'minimum' | null;
+/** การตัดสินใจชำระของยอดหมุนเวียน — null = ยังไม่ตัดสินใจ (BR-CC-014) · 'partial' = ชำระบางส่วน (PP-1) */
+export type PaymentAction = 'full' | 'minimum' | 'partial' | null;
 
 /** บัตร — เฉพาะฟิลด์ที่ฟังก์ชันในไฟล์นี้อ่านจริง */
 export type CardLike = {
@@ -71,8 +78,26 @@ export type StoredRevolvingCycle = {
   paymentAction?: string | null;
   paidAt?: string | null;
   paidSource?: string | null;
+  /**
+   * PP-1 (ไม่บังคับ): ยอดที่ผู้ใช้ชำระจริง (round2) — minimum = snapshot ของ m ตอนบันทึก, partial = ยอดที่กรอก
+   * ชื่อนี้ตายตัว ห้ามใช้ paidAmount (นั่นคือค่าที่ derive)
+   */
+  paymentAmount?: number | string;
+  /** PP-1 (ไม่บังคับ): วันที่ชำระที่ผู้ใช้กรอก 'YYYY-MM-DD' (ต่างจาก paidAt ซึ่งเป็นเวลาที่เขียน) */
+  paymentDate?: string;
+  /** PP-1 (ไม่บังคับ): 'daily' = คิดดอกเบี้ยรายวัน · ไม่มี key = วิธีรายเดือนเดิมทุกไบต์ */
+  interestMethod?: string;
   createdAt?: string;
   updatedAt?: string;
+};
+
+/** ฐานแสดงผลของแถวรายวัน (minimum/partial) — derive เสมอ ไม่เก็บ (PP-3) */
+export type RevolvingDailyInterestDisplay = {
+  remaining: number;
+  interest: number;
+  days: { carried: number; remainder: number };
+  statementDate: string | null;
+  nextStatementDate: string | null;
 };
 
 /**
@@ -121,6 +146,11 @@ export type RevolvingCycleRow = {
   };
   stored: boolean;
   isImplicit: boolean;
+  /** PP-3: มีเฉพาะเมื่อ cycle ที่เก็บไว้มี key นี้ (แถวเดิมคงชุด key เดิมทุกประการ) */
+  paymentAmount?: number | null;
+  paymentDate?: string | null;
+  interestMethod?: string;
+  dailyInterest?: RevolvingDailyInterestDisplay;
 };
 
 /** ผลสรุปยอดหมุนเวียน ณ เดือนหนึ่ง (ผลลัพธ์ของ summariseRevolving) */
@@ -153,6 +183,11 @@ export type PlanLike = {
   cardId?: string;
   status?: string;
   schedule?: PlanScheduleRowLike[];
+  /**
+   * สินเชื่อ: ค่างวดที่ผู้ใช้กำหนดเอง (BR-CC-044 / ADR-038) — user input ที่เก็บไว้ ไม่ใช่ค่าที่ derive
+   * อ่านผ่าน readPlanMonthlyPaymentOverride (loanPaymentOverride.ts) เท่านั้น ค่าเสีย/ไม่มี = ไม่มี override
+   */
+  monthlyPaymentOverride?: number;
   [key: string]: unknown;
 };
 
@@ -192,7 +227,7 @@ export function normaliseCardDefaults(
   };
 }
 
-/** true เมื่อค่านี้เป็นการตัดสินใจชำระที่ถูกต้อง ('full' | 'minimum' | null) */
+/** true เมื่อค่านี้เป็นการตัดสินใจชำระที่ถูกต้อง ('full' | 'minimum' | 'partial' | null) */
 export function isValidPaymentAction(value: unknown): value is PaymentAction {
   if (value === null) return true;
   return typeof value === 'string' && PAYMENT_ACTIONS.some(action => action === value);
@@ -257,7 +292,10 @@ export function buildRevolvingCycles(
   realCycles.forEach(cycle => storedByMonth.set(cycle.month, cycle));
 
   // SPEND-2: ผลรวมรายการไม่ผ่อนต่อเดือนของบัตรนี้ (อ่านแบบ defensive: ค่าเสีย/ติดลบ = 0)
-  const itemSumByMonth = sumSpendItemsByMonth(cardId, options.spendItems);
+  // ตัวอ่านเดียวกันให้ทั้งผลรวม (T) และรายการซื้อ (ดอกเบี้ยรายวัน PP-2) — ห้ามมีตัว parse ที่สอง (R4 item 11)
+  const itemsByMonth = groupSpendItemsByMonth(cardId, options.spendItems);
+  const itemSumByMonth = new Map<string, number>();
+  itemsByMonth.forEach((group, month) => itemSumByMonth.set(month, group.sum));
 
   // spec-credit-card-spend §3.1: เดือนที่มีแต่รายการ (ไม่มี cycle เก็บไว้) ต้องเข้าชุดเดือนที่กำหนด
   // lastStored / start / truncated ด้วย — ใช้ "cycle เสมือน" {month, paymentAction: null, cashbackAmount: 0}
@@ -348,10 +386,65 @@ export function buildRevolvingCycles(
     let paidAmount = 0;
     let interest = 0;
     let closingBalance = totalDue;
+    let amountDue = isCreditCycle ? 0 : (action === 'minimum' ? minPaymentDue : totalDue);
+    let dailyInterest: RevolvingDailyInterestDisplay | undefined;
 
-    // เดือนเครดิตข้ามทั้งสอง branch: 'full' จะตั้ง closingBalance = 0 ซึ่งลบเครดิตทิ้ง (V-4)
-    // จึงคง paidAmount 0 · interest 0 · closingBalance = totalDue (เครดิต) ไม่ว่า action จะเป็นอะไร
-    if (!isCreditCycle) {
+    // PP-3: แถวรายวันเลือกด้วย interestMethod === 'daily' ที่เก็บไว้ + action ที่ตัดสินแล้ว
+    // แถวที่ไม่มี key นี้ (ข้อมูลเดิมทั้งหมด) วิ่ง branch รายเดือนเดิมทุกบรรทัด · 'full' รายวัน = เหมือนเดิม (I-1)
+    const isDailyPayment = realStored?.interestMethod === 'daily' && (action === 'minimum' || action === 'partial');
+
+    if (isDailyPayment && realStored) {
+      const amount = readStoredPaymentAmount(realStored.paymentAmount);
+      const date = isValidPurchaseDate(realStored.paymentDate) ? realStored.paymentDate : null;
+      const window = resolveRevolvingStatementWindow(card?.statementDay, month);
+      const paid = amount ?? 0;
+      paidAmount = paid;
+      if (totalDue > 0 && paid < totalDue && amount !== null && date !== null
+        && window.statementDate && window.nextStatementDate) {
+        const result = computeRevolvingDailyInterest({
+          annualRate: normalised.annualRate,
+          statementDate: window.statementDate,
+          nextStatementDate: window.nextStatementDate,
+          paymentDate: date,
+          purchases: itemsByMonth.get(month)?.purchases ?? [],
+          newSpend,
+          cashbackAmount,
+          carriedBalance,
+          totalDue,
+          paymentAmount: amount
+        });
+        interest = result.interest;
+        closingBalance = result.closingBalance;
+        amountDue = amount;
+        dailyInterest = {
+          remaining: result.remaining,
+          interest: result.interest,
+          days: result.days,
+          statementDate: window.statementDate,
+          nextStatementDate: window.nextStatementDate
+        };
+      } else {
+        // OQ-PP-3 / OQ-PP-9: A ≥ T (หลังแก้รายการ), T = 0 หรือ T < 0 (เดือนเครดิต) → ดอกเบี้ย 0
+        // ส่วนเกินเป็นเครดิตยกไป · paidAmount = A เสมอ
+        // A/P ที่เก็บไว้เสีย (แก้มือ ไม่มีทางมาจาก route): ดอกเบี้ย 0 · ปิดยอด T − A_หรือ_0 · ไม่ throw ตอนอ่าน
+        const valid = amount !== null && date !== null;
+        interest = 0;
+        closingBalance = round2(totalDue - paid);
+        amountDue = !valid && totalDue > 0 && paid < totalDue ? paid : 0;
+        dailyInterest = {
+          remaining: round2(totalDue - paid),
+          interest: 0,
+          days: {
+            carried: date && window.statementDate ? daysBetweenDateKeys(window.statementDate, date) : 0,
+            remainder: date && window.nextStatementDate ? daysBetweenDateKeys(date, window.nextStatementDate) : 0
+          },
+          statementDate: window.statementDate,
+          nextStatementDate: window.nextStatementDate
+        };
+      }
+    } else if (!isCreditCycle) {
+      // เดือนเครดิตข้ามทั้งสอง branch: 'full' จะตั้ง closingBalance = 0 ซึ่งลบเครดิตทิ้ง (V-4)
+      // จึงคง paidAmount 0 · interest 0 · closingBalance = totalDue (เครดิต) ไม่ว่า action จะเป็นอะไร
       if (action === 'full') {
         paidAmount = totalDue;
         interest = 0;
@@ -376,7 +469,8 @@ export function buildRevolvingCycles(
       paymentAction: action,
       // ยังไม่ตัดสินใจ = เป็นหนี้ทั้งใบแจ้งหนี้ ไม่ใช่แค่ขั้นต่ำ (BR-CC-014)
       // เดือนเครดิต = 0 ที่ต้นทาง ผู้ใช้ปลายทางทุกตัว gate ที่ amountDue > 0 (BR-CC-030)
-      amountDue: isCreditCycle ? 0 : (action === 'minimum' ? minPaymentDue : totalDue),
+      // แถวรายวัน minimum/partial = ยอดที่ชำระจริง A (PP-3)
+      amountDue,
       paidAmount,
       interest,
       closingBalance,
@@ -390,7 +484,18 @@ export function buildRevolvingCycles(
       },
       // เดือนที่มีแต่รายการ: ไม่มี cycle เก็บจริง (stored false) แต่ไม่ใช่แถวยอดยกมาเปล่า (isImplicit false)
       stored: Boolean(realStored),
-      isImplicit: !stored
+      isImplicit: !stored,
+      // PP-3: key ใหม่เฉพาะเมื่อ cycle ที่เก็บไว้มี key นั้น — แถวเดิมคงชุด key เดิม (AC-PP-7)
+      ...(realStored && 'paymentAmount' in realStored
+        ? { paymentAmount: readStoredPaymentAmount(realStored.paymentAmount) }
+        : {}),
+      ...(realStored && 'paymentDate' in realStored
+        ? { paymentDate: isValidPurchaseDate(realStored.paymentDate) ? realStored.paymentDate : null }
+        : {}),
+      ...(realStored && typeof realStored.interestMethod === 'string'
+        ? { interestMethod: realStored.interestMethod }
+        : {}),
+      ...(dailyInterest ? { dailyInterest } : {})
     });
 
     carried = closingBalance;
@@ -407,18 +512,38 @@ export function buildRevolvingCycles(
   return flagged;
 }
 
-/** ผลรวมรายการไม่ผ่อนของบัตรต่อเดือน — Map ว่างเมื่อไม่มีรายการ (ฟังก์ชันล้วน) */
-function sumSpendItemsByMonth(cardId: string, spendItems: unknown): Map<string, number> {
-  const sums = new Map<string, number>();
-  if (!Array.isArray(spendItems)) return sums;
+/** paymentAmount ที่เก็บไว้ (อ่านแบบ defensive) — ค่าเสีย/ติดลบ/ไม่มี = null */
+function readStoredPaymentAmount(value: unknown): number | null {
+  const numeric = typeof value === 'number' || typeof value === 'string' ? toAmount(value) : NaN;
+  return Number.isFinite(numeric) && numeric >= 0 ? round2(numeric) : null;
+}
+
+/**
+ * รายการไม่ผ่อนของบัตรต่อเดือน: ผลรวม (SPEND-2) + รายการซื้อ (ดอกเบี้ยรายวัน PP-2) — Map ว่างเมื่อไม่มีรายการ
+ * ตัวกรองและการอ่าน amount เดียวกันทั้งสองค่า จึง Σ รายการซื้อ = newSpend เสมอ (ฟังก์ชันล้วน)
+ */
+function groupSpendItemsByMonth(
+  cardId: string,
+  spendItems: unknown
+): Map<string, { sum: number; purchases: RevolvingPurchase[] }> {
+  const groups = new Map<string, { sum: number; purchases: RevolvingPurchase[] }>();
+  if (!Array.isArray(spendItems)) return groups;
   (spendItems as Array<StoredSpendItem | null | undefined>).forEach(item => {
     if (!item || typeof item !== 'object' || item.cardId !== cardId) return;
     if (typeof item.month !== 'string' || !SPEND_MONTH_KEY_RE.test(item.month)) return;
-    const amount = Math.max(0, toAmount(item.amount ?? '') || 0);
-    sums.set(item.month, (sums.get(item.month) || 0) + amount);
+    const purchase = toRevolvingPurchase(item.amount ?? '', item.purchaseDate);
+    const group = groups.get(item.month) || { sum: 0, purchases: [] };
+    group.sum += purchase.amount;
+    group.purchases.push(purchase);
+    groups.set(item.month, group);
   });
-  sums.forEach((sum, month) => sums.set(month, round2(sum)));
-  return sums;
+  groups.forEach(group => { group.sum = round2(group.sum); });
+  return groups;
+}
+
+/** รายการซื้อของบัตร/รอบบิลหนึ่ง สำหรับ preview basis (PP-9) — ตัวอ่านเดียวกับ buildRevolvingCycles */
+export function collectRevolvingPurchases(cardId: string, spendItems: unknown, month: string): RevolvingPurchase[] {
+  return groupSpendItemsByMonth(cardId, spendItems).get(month)?.purchases ?? [];
 }
 
 /**
@@ -567,7 +692,7 @@ export function summarisePlan(plan: PlanLike = {}): PlanLike & {
  *
  * กฎ (spec-credit-card-stale-overdue-due-date.md DD-1): cycle ที่ยังไม่ตัดสินใจ
  * (paymentAction null และ amountDue > 0) นับเป็นผู้สมัครก็ต่อเมื่อเดือนของมัน "ใหม่กว่า"
- * cycle ที่ตัดสินใจแล้ว ('full' / 'minimum') ล่าสุดในสาย — เพราะยอดยกมาถูกรวมใน totalDue
+ * cycle ที่ตัดสินใจแล้ว ('full' / 'minimum' / 'partial') ล่าสุดในสาย — เพราะยอดยกมาถูกรวมใน totalDue
  * ของ cycle ที่ตัดสินใจทีหลังไปแล้ว (full = จ่ายหมด · minimum = ยอดที่เหลือยกไปเป็นแถวถัดไป)
  * ถ้าไม่มี cycle ที่ตัดสินใจเลย ทุก cycle ที่ยังไม่ตัดสินใจนับเหมือนเดิม
  * - cycle ที่ amountDue <= 0 ไม่เป็นผู้สมัครเสมอ และจะตัดหางก็ต่อเมื่อมี action ที่เก็บไว้
@@ -588,7 +713,9 @@ export function resolveCardNextDueDate(card: CardLike = {}, plans: PlanLike[] = 
   // เดือนล่าสุดที่ตัดสินใจแล้ว (เทียบด้วยค่า ไม่ใช่ตำแหน่ง)
   let lastDecidedMonth: string | null = null;
   cycleRows.forEach(cycle => {
-    if (cycle?.paymentAction !== 'full' && cycle?.paymentAction !== 'minimum') return;
+    // ตัดสินใจแล้ว = action ที่ถูกต้องและไม่ใช่ null ('full' | 'minimum' | 'partial') — undefined ไม่นับ (H-8)
+    const decided = cycle?.paymentAction;
+    if (!isValidPaymentAction(decided) || decided === null) return;
     const month = cycle?.month;
     if (typeof month !== 'string' || !MONTH_KEY_RE.test(month)) return;
     if (lastDecidedMonth === null || month.localeCompare(lastDecidedMonth) > 0) lastDecidedMonth = month;

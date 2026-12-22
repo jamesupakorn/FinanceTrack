@@ -7,10 +7,12 @@ import CardPayNextSummary from '../../src/frontend/components/CardPayNextSummary
 import { useRevolvingCycle, EMPTY_CYCLE } from '../../src/shared/utils/frontend/useRevolvingCycle';
 import { creditCardAPI, expenseAPI } from '../../src/shared/utils/frontend/apiUtils';
 import { buildRevolvingCycles } from '../../src/shared/utils/creditCardUtils';
+import { buildRevolvingPaymentBasis } from '../../src/shared/utils/revolvingDailyInterest';
+import { openCycleForToday } from '../helpers/revolvingOpenCycle';
 
 jest.mock('../../src/shared/utils/frontend/apiUtils', () => ({
   expenseAPI: { getByMonth: jest.fn().mockResolvedValue({}) },
-  creditCardAPI: { getRevolving: jest.fn(), setRevolvingAction: jest.fn() }
+  creditCardAPI: { getRevolving: jest.fn(), setRevolvingAction: jest.fn(), getRevolvingPaymentBasis: jest.fn() }
 }));
 jest.mock('../../src/shared/utils/frontend/toast', () => ({ showToast: jest.fn() }));
 
@@ -41,7 +43,7 @@ function renderSummary(
   const cycles = cyclesFor(stored, throughMonth);
   const currentCycle = cycles.find(c => c.month === month) || EMPTY_CYCLE;
   const previousMonthCycle = [...cycles].filter(c => c.month < month).sort((a, b) => a.month.localeCompare(b.month)).pop() || null;
-  const handlers = { onPayFull: jest.fn(), onPayMinimum: jest.fn(), onUndo: jest.fn(), onRetry: jest.fn() };
+  const handlers = { onPayFull: jest.fn(), onPayRevolving: jest.fn().mockResolvedValue({ ok: true }), onUndo: jest.fn(), onRetry: jest.fn() };
   const utils = render(
     <CardPayNextSummary
       card={card}
@@ -139,16 +141,17 @@ describe('CardPayNextSummary hero and states', () => {
   });
 
   it('payment actions are scoped to revolving only and keep their amounts and callbacks', () => {
-    const { onPayFull, onPayMinimum } = renderSummary(
+    const { onPayFull, onPayRevolving } = renderSummary(
       [{ month: JAN, newSpend: 1000, paymentAction: null }],
       { cardTotal: { actual: 1300, installmentTotal: 300 } }
     );
     expect(screen.getByRole('group', { name: 'ชำระยอดหมุนเวียน' })).toBeInTheDocument();
     expect(screen.getByText('บันทึกเฉพาะยอดหมุนเวียน · งวดผ่อนจัดการแยกต่างหาก')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'บันทึกชำระยอดหมุนเวียนเต็มจำนวน 1,000.00 ฿' }));
-    fireEvent.click(screen.getByRole('button', { name: 'บันทึกชำระขั้นต่ำยอดหมุนเวียน 100.00 ฿' }));
+    expect(screen.getByRole('button', { name: 'บันทึกชำระขั้นต่ำยอดหมุนเวียน 100.00 ฿' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'บันทึกชำระบางส่วน' })).toBeInTheDocument();
     expect(onPayFull).toHaveBeenCalledTimes(1);
-    expect(onPayMinimum).toHaveBeenCalledTimes(1);
+    expect(onPayRevolving).not.toHaveBeenCalled();
     // no button pays the overall card amount
     expect(screen.queryByRole('button', { name: /1,300\.00/ })).not.toBeInTheDocument();
   });
@@ -235,12 +238,10 @@ describe('CardPayNextSummary hero and states', () => {
     expect(screen.queryByRole('button', { name: /ชำระยอดหมุนเวียนเต็มจำนวน/ })).not.toBeInTheDocument();
   });
 
-  it('the action buttons call the handlers', () => {
-    const { onPayFull, onPayMinimum } = renderSummary([{ month: JAN, newSpend: 1000, paymentAction: null }]);
+  it('the full button calls onPayFull directly', () => {
+    const { onPayFull } = renderSummary([{ month: JAN, newSpend: 1000, paymentAction: null }]);
     fireEvent.click(screen.getByRole('button', { name: /บันทึกชำระยอดหมุนเวียนเต็มจำนวน 1,000.00/ }));
-    fireEvent.click(screen.getByRole('button', { name: /บันทึกชำระขั้นต่ำยอดหมุนเวียน 100.00/ }));
     expect(onPayFull).toHaveBeenCalledTimes(1);
-    expect(onPayMinimum).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -260,7 +261,7 @@ function Harness() {
         cardTotal={rev.cardTotal}
         busy={rev.busy}
         onPayFull={() => { void rev.payFull(); }}
-        onPayMinimum={rev.payMinimum}
+        onPayRevolving={rev.payRevolving}
         onUndo={() => { void rev.undoPayment(); }}
         onRetry={rev.retry}
       />
@@ -307,7 +308,7 @@ describe('AC-CD9 focus handling and R2 silent refresh', () => {
     expect(undo).toHaveFocus();
   });
 
-  it('m-1: a cancelled minimum confirm (busy never true) does not steal focus after the month changes', () => {
+  it('m-1: an unavailable minimum click (busy never true) does not steal focus after the month changes', () => {
     const stored = [
       { month: JAN, newSpend: 1000, paymentAction: null },
       { month: FEB, newSpend: 500, paymentAction: 'full' as const }
@@ -321,7 +322,7 @@ describe('AC-CD9 focus handling and R2 silent refresh', () => {
       previousMonthCycle: null,
       cardTotal: null,
       busy: false,
-      onPayFull: jest.fn(), onPayMinimum: jest.fn(), onUndo: jest.fn(), onRetry: jest.fn()
+      onPayFull: jest.fn(), onPayRevolving: jest.fn().mockResolvedValue({ ok: true }), onUndo: jest.fn(), onRetry: jest.fn()
     });
     const { rerender } = render(<><button type="button">other</button><CardPayNextSummary {...at(JAN)} /></>);
     fireEvent.click(screen.getByRole('button', { name: /ชำระขั้นต่ำยอดหมุนเวียน/ }));
@@ -330,5 +331,102 @@ describe('AC-CD9 focus handling and R2 silent refresh', () => {
     rerender(<><button type="button">other</button><CardPayNextSummary {...at(FEB)} /></>);
     expect(screen.getByRole('button', { name: 'ยกเลิกการชำระยอดหมุนเวียน' })).toBeInTheDocument();
     expect(other).toHaveFocus();
+  });
+});
+
+describe('revolving partial payment (spec PP-8, UX_SPEC §Revolving partial payment)', () => {
+  const OPEN = openCycleForToday();
+  const OPEN_CARD = { ...CARD, statementDay: OPEN.statementDay, dueDay: OPEN.dueDay };
+
+  function renderOpen(card: typeof OPEN_CARD = OPEN_CARD, newSpend = 1000) {
+    const cycles = buildRevolvingCycles(card, [{ id: 'rc_0', cardId: 'cc_x', month: OPEN.month, newSpend, paymentAction: null, paidAt: null, paidSource: null }], { throughMonth: OPEN.month });
+    const currentCycle = cycles.find(c => c.month === OPEN.month) || EMPTY_CYCLE;
+    api.getRevolvingPaymentBasis.mockResolvedValue(buildRevolvingPaymentBasis({
+      annualRate: card.annualRate,
+      statementDay: card.statementDay,
+      month: OPEN.month,
+      row: currentCycle,
+      purchases: [],
+      today: OPEN.today
+    }));
+    const onPayRevolving = jest.fn().mockResolvedValue({ ok: true });
+    render(
+      <CardPayNextSummary
+        card={card}
+        month={OPEN.month}
+        status="ready"
+        currentCycle={currentCycle}
+        previousMonthCycle={null}
+        cardTotal={null}
+        busy={false}
+        onPayFull={jest.fn()}
+        onPayRevolving={onPayRevolving}
+        onUndo={jest.fn()}
+        onRetry={jest.fn()}
+      />
+    );
+    return { onPayRevolving };
+  }
+
+  it('AC-PP-UX-1 before the statement date minimum and partial are aria-disabled with the reason, and open nothing', () => {
+    renderSummary([{ month: JAN, newSpend: 1000, paymentAction: null }], { card: { ...CARD, statementDay: 25 } });
+    const minimum = screen.getByRole('button', { name: 'บันทึกชำระขั้นต่ำยอดหมุนเวียน 100.00 ฿' });
+    const partial = screen.getByRole('button', { name: 'บันทึกชำระบางส่วน' });
+    for (const button of [minimum, partial]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAttribute('aria-describedby', 'pay-revolving-reason');
+      fireEvent.click(button);
+    }
+    expect(screen.getByText(/^บันทึกชำระขั้นต่ำหรือบางส่วนได้หลังวันสรุปยอด 25 ม\.ค\./)).toHaveAttribute('id', 'pay-revolving-reason');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.getRevolvingPaymentBasis).not.toHaveBeenCalled();
+  });
+
+  it('partial is aria-disabled when the minimum equals the total; minimum stays available', () => {
+    renderOpen({ ...OPEN_CARD, minPaymentPercent: 100 });
+    expect(screen.getByRole('button', { name: 'บันทึกชำระบางส่วน' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('ยอดขั้นต่ำเท่ากับยอดเต็ม — ใช้ชำระเต็มจำนวน')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^บันทึกชำระขั้นต่ำยอดหมุนเวียน/ })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('AC-PP-UX-2 partial opens the dialog and submits amount + date through onPayRevolving', async () => {
+    const user = userEvent.setup();
+    const { onPayRevolving } = renderOpen();
+    await user.click(screen.getByRole('button', { name: 'บันทึกชำระบางส่วน' }));
+    expect(await screen.findByRole('dialog', { name: 'ชำระบางส่วน · บัตร X' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('วันที่ชำระ')).toHaveValue(OPEN.today));
+    await user.type(screen.getByLabelText('จำนวนเงินที่ชำระ (บาท)'), '400');
+    await user.click(screen.getByRole('button', { name: 'บันทึกชำระ 400.00 ฿' }));
+    expect(onPayRevolving).toHaveBeenCalledWith('partial', { paymentAmount: '400.00', paymentDate: OPEN.today });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('minimum opens the dialog with the date only', async () => {
+    const user = userEvent.setup();
+    const { onPayRevolving } = renderOpen();
+    await user.click(screen.getByRole('button', { name: 'บันทึกชำระขั้นต่ำยอดหมุนเวียน 100.00 ฿' }));
+    expect(await screen.findByRole('dialog', { name: 'ชำระขั้นต่ำ · บัตร X' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('วันที่ชำระ')).toHaveValue(OPEN.today));
+    await user.click(screen.getByRole('button', { name: 'บันทึกชำระขั้นต่ำ 100.00 ฿' }));
+    expect(onPayRevolving).toHaveBeenCalledWith('minimum', { paymentDate: OPEN.today });
+  });
+
+  it('AC-PP-UX-8 settled partial panel shows A, the date, the daily carry-forward and the undo guidance', () => {
+    const card = { ...CARD, annualRate: 16, statementDay: 25, dueDay: 10 };
+    const cycles = buildRevolvingCycles(card, [{
+      id: 'rc_m', cardId: 'cc_x', month: '2027-01', paymentAction: 'partial', paymentAmount: 5000, paymentDate: '2027-02-05',
+      interestMethod: 'daily', paidAt: null, paidSource: null
+    }], { throughMonth: '2027-01', spendItems: [{ id: 'si_1', cardId: 'cc_x', month: '2027-01', amount: 10000, purchaseDate: '2027-01-05' }] });
+    const currentCycle = cycles.find(c => c.month === '2027-01') || EMPTY_CYCLE;
+    render(
+      <CardPayNextSummary card={card} month="2027-01" status="ready" currentCycle={currentCycle} previousMonthCycle={null} cardTotal={null}
+        busy={false} onPayFull={jest.fn()} onPayRevolving={jest.fn()} onUndo={jest.fn()} onRetry={jest.fn()} />
+    );
+    expect(screen.getByText(/จ่ายบางส่วนยอดหมุนเวียนแล้ว 5,000\.00 ฿ · 5 ก\.พ\./)).toBeInTheDocument();
+    expect(screen.getByText('ยกไปเดือนหน้า 5,179.73 ฿')).toBeInTheDocument();
+    expect(screen.getByText('(คงเหลือ 5,000.00 + ดอกเบี้ย 179.73)')).toBeInTheDocument();
+    expect(screen.getByText('ต้องการเปลี่ยนยอดหรือวันที่? กดยกเลิกการชำระก่อน แล้วบันทึกใหม่')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'ยกเลิกการชำระยอดหมุนเวียน' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'บันทึกชำระบางส่วน' })).not.toBeInTheDocument();
   });
 });

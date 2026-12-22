@@ -2,8 +2,9 @@
  * คอมโพเนนต์: BillingMonthSwitcher (presentational)
  * แทน <input type="month"> ในหน้ารายละเอียดบัตร (spec-credit-card-detail-redesign §5.2, OQ-4)
  * - ‹ label › เลื่อนทีละ 1 เดือนด้วย addMonths (ไม่มีขอบเขต เหมือน native input เดิม)
- * - ปุ่ม "รอบที่ต้องชำระ" แสดงเฉพาะเมื่อ month !== payableCycle และรีเซ็ตกลับไปที่ payableCycle (ไม่ใช่เดือนปฏิทิน)
- * - ป้าย "ต้องชำระเดือนนี้" แสดงเมื่อ month === payableCycle
+ * - ปุ่ม "รอบเดือนนี้" แสดงเฉพาะเมื่อ month !== payableCycle และรีเซ็ตกลับไปที่ payableCycle
+ * - ป้าย "รอบบิลเดือนนี้" แสดงเมื่อ month === payableCycle
+ * - payableCycle = รอบบิลของเดือนปฏิทินนี้ (CM-7 — แทน OQ-4 ของ detail redesign; ชื่อ prop คงเดิม)
  */
 
 import { useRef } from 'react';
@@ -21,7 +22,7 @@ export default function BillingMonthSwitcher({ month, payableCycle, onChange, on
   month: string;
   payableCycle: string;
   onChange: (month: string) => void;
-  /** ถ้าไม่ส่ง ปุ่ม "รอบที่ต้องชำระ" จะเรียก onChange(payableCycle) — ส่งมาเมื่อผู้เรียกต้องแยกการรีเซ็ตออกจากการกดลูกศร (monthTouched) */
+  /** ถ้าไม่ส่ง ปุ่ม "รอบเดือนนี้" จะเรียก onChange(payableCycle) — ส่งมาเมื่อผู้เรียกต้องแยกการรีเซ็ตออกจากการกดลูกศร (monthTouched) */
   onReset?: () => void;
 }) {
   const labelRef = useRef<HTMLParagraphElement | null>(null);
@@ -49,7 +50,7 @@ export default function BillingMonthSwitcher({ month, payableCycle, onChange, on
           >
             {`รอบบิล ${formatMonthKeyTH(month)}`}
           </p>
-          {month === payableCycle && <span className={BADGE}>ต้องชำระเดือนนี้</span>}
+          {month === payableCycle && <span className={BADGE}>รอบบิลเดือนนี้</span>}
         </div>
         <button type="button" className={ICON_BTN} aria-label={`เดือนถัดไป (${formatMonthKeyTH(next)})`} onClick={() => step(next)}>
           <Icons.ChevronRight size={16} />
@@ -59,7 +60,7 @@ export default function BillingMonthSwitcher({ month, payableCycle, onChange, on
         <button
           type="button"
           className={`${BTN_GHOST} self-center`}
-          aria-label={`กลับไปรอบบิลที่ต้องชำระ (${formatMonthKeyTH(payableCycle)})`}
+          aria-label={`กลับไปรอบบิลเดือนนี้ (${formatMonthKeyTH(payableCycle)})`}
           onClick={() => {
             if (onReset) onReset();
             else onChange(payableCycle);
@@ -67,7 +68,7 @@ export default function BillingMonthSwitcher({ month, payableCycle, onChange, on
             labelRef.current?.focus();
           }}
         >
-          รอบที่ต้องชำระ
+          รอบเดือนนี้
         </button>
       )}
     </div>

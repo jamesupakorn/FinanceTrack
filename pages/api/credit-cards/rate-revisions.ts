@@ -6,7 +6,7 @@
  * ลำดับการตรวจ: assertUserId → validateApiRequest → shape (400) → ภายใน updateUserCreditData:
  * plan (404) → ประเภทสินเชื่อ (400) → ongoing (409) → k จาก effectiveMonth (400) → ส่วนท้ายยังไม่ชำระ (409)
  * → ไม่ย้อนหลังกว่าครั้งล่าสุด (409) → อัตรา 0–100 และต่างจากเดิม (400) → เพดานจำนวนครั้ง (409)
- * → calculated/effective (409) → reviseEffectiveScheduleTail → เขียน
+ * → calculated/effective (409) → reviseLoanRateWithOverride (level + ค่างวดกำหนดเอง X ถ้ามี, 409 เมื่อ X ไม่พอจ่ายดอกเบี้ย) → เขียน
  *
  * ห้ามเชื่อเงินจาก client: อ่านจาก body เฉพาะ planId / effectiveMonth / annualRate เท่านั้น
  * schedule / monthlyPayment / totals ที่ส่งมาถูกทิ้งทั้งหมด (AC-LN-23)
@@ -31,9 +31,13 @@ import {
 // ตารางต้องเป็นตัวเลขครบทุกแถวโดยไม่แปลงค่า เพื่อให้งวดก่อน k คงค่าเดิมทุก byte
 import {
   findRevisionInstallmentNo,
-  isRevisableSchedule,
-  reviseEffectiveScheduleTail
+  isRevisableSchedule
 } from '../../../src/shared/utils/creditCardAmortization';
+// reviseLoanRateWithOverride ทำงานบน working plan (P-1: restore R-12 → reconcile R-3) แล้วขั้น level เป็น
+// reviseEffectiveScheduleTail ที่ตั้งราคาจากยอด replay B(k) จากนั้นจึงใช้ X ซ้ำ — helper ตัวเดียวกับ preview
+// ตารางที่บันทึกจึงรวมงวด f..k−1 ที่ reconcile แล้ว (การซ่อมแผนเก่าที่ส่วนท้ายตั้งราคาผิด)
+import { resolveLoanPaymentOverride, reviseLoanRateWithOverride } from '../../../src/shared/utils/loanPaymentOverride';
+import { loanMathFailureStatus } from '../../../src/shared/utils/backend/loanMathFailureStatus';
 import { withAudit } from '../../../lib/auditedMutation';
 
 const MONTH_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -146,13 +150,28 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
       return data;
     }
 
-    const revised = reviseEffectiveScheduleTail(
-      { totalPrice: existing.totalPrice as number | string, schedule: rows },
-      { fromInstallmentNo: k, annualRate: newRate }
+    // ค่างวดกำหนดเอง (BR-CC-044): field ที่เก็บไว้ก่อน ไม่มีจึงอนุมานแบบ verified จาก existing ก่อนปรับอัตรา
+    const resolvedOverride = resolveLoanPaymentOverride(existing, card.cardType);
+    const revised = reviseLoanRateWithOverride(
+      { ...existing, totalPrice: existing.totalPrice as number | string, schedule: rows },
+      { fromInstallmentNo: k, effectiveMonth, previousRate, newRate },
+      resolvedOverride?.amount ?? null
     );
     if (!revised.ok) {
-      // ตรวจไว้หมดแล้วข้างบน — เหลือเพียงกรณีเงินต้นคงเหลือเป็น 0 (no_balance)
-      fail(409, revised.reason === 'no_balance' ? 'plan has no remaining balance' : 'tail has paid installments');
+      if (revised.reason === 'override_below_interest') {
+        fail(409, 'payment override below interest');
+      } else if (revised.reason === 'no_balance') {
+        fail(409, 'plan has no remaining balance');
+      } else if (revised.reason === 'out_of_range') {
+        // P-1 R-4: working plan ที่ reconcile ด้วย X อาจปิดตารางก่อนงวด k — งวดนั้นไม่มีอยู่ในตารางที่ผู้ใช้เห็น
+        fail(400, 'effectiveMonth is not an installment month');
+      } else if (revised.reason === 'paid_in_tail') {
+        // ตรวจกับตารางที่เก็บไว้แล้วข้างบน — ยังเกิดได้เมื่อ restore (R-12) ทำให้งวด >= k กลับเป็นชำระแล้ว
+        fail(409, 'tail has paid installments');
+      } else {
+        // LoanMathFailure จากขั้น replay B(k) หรือขั้นใช้ X ซ้ำ (เกิดได้เฉพาะแผนที่ข้อมูลเสีย) — ห้ามตกไปเป็น 'tail has paid installments'
+        fail(loanMathFailureStatus(revised.reason), revised.reason);
+      }
       return data;
     }
 
@@ -173,6 +192,8 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse, userId: str
       totalInterest: revised.totalInterest,
       totalPayable: revised.totalPayable,
       rateRevisions: [...revisions, record],
+      // X ที่อนุมานได้ถูกบันทึกพร้อมการเขียนนี้ (หลังปรับอัตราแล้วอนุมานไม่ได้อีก) · X ที่เก็บไว้คงอยู่ผ่าน spread
+      ...(resolvedOverride?.source === 'inferred' ? { monthlyPaymentOverride: resolvedOverride.amount } : {}),
       updatedAt: now
     };
     const plans = [...data.plans];

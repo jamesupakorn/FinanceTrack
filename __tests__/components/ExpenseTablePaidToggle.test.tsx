@@ -5,10 +5,11 @@ import ExpenseTable from '../../src/frontend/components/ExpenseTable';
 import { expenseAPI, creditCardAPI } from '../../src/shared/utils/frontend/apiUtils';
 import { showToast } from '../../src/shared/utils/frontend/toast';
 import { formatCurrency } from '../../src/shared/utils/frontend/numberUtils';
+import { buildRevolvingPaymentBasis } from '../../src/shared/utils/revolvingDailyInterest';
 
 jest.mock('../../src/shared/utils/frontend/apiUtils', () => ({
   expenseAPI: { getByMonth: jest.fn(), setPaid: jest.fn() },
-  creditCardAPI: { getMonthInstallments: jest.fn(), getRevolving: jest.fn() },
+  creditCardAPI: { getMonthInstallments: jest.fn(), getRevolving: jest.fn(), getRevolvingPaymentBasis: jest.fn() },
   withCsrfHeaders: (h: unknown) => h,
 }));
 jest.mock('../../src/shared/utils/frontend/toast', () => ({ showToast: jest.fn() }));
@@ -20,6 +21,13 @@ jest.mock('../../src/frontend/contexts/SessionContext', () => {
 const api = jest.mocked(expenseAPI);
 const cards = jest.mocked(creditCardAPI);
 const MONTH = '2026-08';
+const PAY_DATE = '2026-08-25';
+// card 000000000001 cycle 2026-08 (statement day 5): window 2026-08-06 .. today 2026-08-25
+const BASIS = buildRevolvingPaymentBasis({
+  annualRate: 16, statementDay: 5, month: MONTH,
+  row: { carriedBalance: 0, cashbackAmount: 0, newSpend: 1000, totalDue: 1000, minPaymentDue: 100 },
+  purchases: [], today: PAY_DATE
+});
 
 const rows = {
   coffee: { name: 'กาแฟ', actual: 50, account: 'กรุงศรี', paid: false, dueDay: 'EOM' },
@@ -74,7 +82,7 @@ describe('ExpenseTable optimistic paid toggle (ADR-028)', () => {
   it('card-total pay waits for confirmation and server refetch, retaining ordinary draft edits', async () => {
     const key = 'ccr_000000000001';
     const cardRow = {
-      name: 'บัตร A', actual: 1300, paid: false, dueDay: 20, account: 'กรุงศรี',
+      name: 'บัตร A', actual: 1300, paid: false, dueDay: 20, account: 'กรุงศรี', cycleMonth: MONTH,
       breakdown: {
         installments: [{ key: 'cci_000000000001_01', name: 'สินค้า งวด 1', amount: 300, paid: false }],
         installmentTotal: 300,
@@ -84,6 +92,7 @@ describe('ExpenseTable optimistic paid toggle (ADR-028)', () => {
     api.getByMonth.mockImplementation(async requested => requested === MONTH ? { ...rows, [key]: cardRow } : rows);
     cards.getMonthInstallments.mockResolvedValue([]);
     cards.getRevolving.mockResolvedValue({ cycles: [] });
+    cards.getRevolvingPaymentBasis.mockResolvedValue(BASIS);
     const pending = deferred<{ success: boolean }>();
     api.setPaid.mockReturnValue(pending.promise);
     render(<ExpenseTable selectedMonth={MONTH} />);
@@ -95,15 +104,74 @@ describe('ExpenseTable optimistic paid toggle (ADR-028)', () => {
     fireEvent.click(trigger);
     expect(api.setPaid).not.toHaveBeenCalled();
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('radio', { name: /จ่ายขั้นต่ำ/ }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยัน' }));
-    // 6th arg = cycleMonth guard (spec-credit-card-due-month-placement DP-4); this row has none → undefined
-    expect(api.setPaid).toHaveBeenCalledWith(MONTH, key, true, undefined, 'minimum', undefined);
+    const minimum = within(dialog).getByRole('radio', { name: /จ่ายขั้นต่ำ/ });
+    await waitFor(() => expect(minimum).toBeEnabled());
+    expect(cards.getRevolvingPaymentBasis).toHaveBeenCalledWith('cc_000000000001', MONTH);
+    fireEvent.click(minimum);
+    await waitFor(() => expect(within(dialog).getByLabelText('วันที่ชำระ')).toHaveValue(PAY_DATE));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันชำระ 100.00 ฿' }));
+    // 6th arg = cycleMonth guard (DP-4; must equal the table month since CM-5); PP-9 also uses it to load the basis
+    // 7th arg (PP-6) = payment date for minimum; the amount is never sent for minimum
+    await waitFor(() => expect(api.setPaid).toHaveBeenCalledWith(MONTH, key, true, undefined, 'minimum', MONTH, { paymentDate: PAY_DATE }));
     expect(trigger).toHaveAttribute('aria-pressed', 'false');
     api.getByMonth.mockResolvedValue({ ...rows, [key]: { ...cardRow, paid: true } });
     await act(async () => { pending.resolve({ success: true }); });
     await waitFor(() => expect(trigger).toHaveAttribute('aria-pressed', 'true'));
     expect(draft).toHaveValue('75');
+  });
+
+  describe('PP-6 card-total minimum/partial failures', () => {
+    const key = 'ccr_000000000001';
+    const cardRow = {
+      name: 'บัตร A', actual: 1300, paid: false, dueDay: 20, account: 'กรุงศรี', cycleMonth: MONTH,
+      breakdown: {
+        installments: [{ key: 'cci_000000000001_01', name: 'สินค้า งวด 1', amount: 300, paid: false }],
+        installmentTotal: 300,
+        revolving: { newSpend: 1000, carriedBalance: 0, cashbackAmount: 0, totalDue: 1000, minPaymentDue: 100, amountDue: 1000, paymentAction: null }
+      }
+    };
+
+    async function openPartial() {
+      api.getByMonth.mockResolvedValue({ ...rows, [key]: cardRow } as never);
+      cards.getMonthInstallments.mockResolvedValue([] as never);
+      cards.getRevolving.mockResolvedValue({ cycles: [] } as never);
+      cards.getRevolvingPaymentBasis.mockResolvedValue(BASIS as never);
+      render(<ExpenseTable selectedMonth={MONTH} />);
+      await waitFor(() => expect(document.querySelector(`[data-expense-key="${key}"]`)).not.toBeNull());
+      fireEvent.click(document.querySelector<HTMLButtonElement>(`[data-expense-key="${key}"] button[aria-pressed]`)!);
+      const dialog = screen.getByRole('dialog');
+      const partial = within(dialog).getByRole('radio', { name: 'จ่ายบางส่วน' });
+      await waitFor(() => expect(partial).toBeEnabled());
+      fireEvent.click(partial);
+      await waitFor(() => expect(within(dialog).getByLabelText('วันที่ชำระ')).toHaveValue(PAY_DATE));
+      fireEvent.change(within(dialog).getByLabelText('จำนวนเงินที่ชำระ (บาท)'), { target: { value: '400' } });
+      return dialog;
+    }
+
+    it('a 400 with a field keeps the dialog open and shows the server bound on that field', async () => {
+      api.setPaid.mockRejectedValue(Object.assign(new Error('m'), {
+        status: 400, code: 'payment_amount_below_minimum',
+        data: { error: 'payment_amount_below_minimum', field: 'paymentAmount', message: 'm', minPaymentDue: 500, totalDue: 1000, dateMin: '2026-08-06', dateMax: PAY_DATE }
+      }) as never);
+      const dialog = await openPartial();
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันชำระ 400.00 ฿' })); });
+      expect(api.setPaid).toHaveBeenCalledWith(MONTH, key, true, undefined, 'partial', MONTH, { paymentAmount: '400', paymentDate: PAY_DATE });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      await waitFor(() => expect(within(dialog).getByLabelText('จำนวนเงินที่ชำระ (บาท)')).toHaveAttribute('aria-invalid', 'true'));
+      expect(within(dialog).getByText('ต้องไม่น้อยกว่ายอดขั้นต่ำ 500.00 ฿')).toBeInTheDocument();
+      expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('AC-PP-UX-10 409 undo_required closes the dialog, toasts the server message and refetches', async () => {
+      const message = 'บันทึกการชำระยอดหมุนเวียนของรอบนี้แล้ว — กดยกเลิกการชำระก่อน แล้วบันทึกใหม่';
+      api.setPaid.mockRejectedValue(Object.assign(new Error(message), { status: 409, code: 'undo_required' }) as never);
+      const dialog = await openPartial();
+      const before = api.getByMonth.mock.calls.length;
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันชำระ 400.00 ฿' })); });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(showToast).toHaveBeenCalledWith(message, 'error');
+      await waitFor(() => expect(api.getByMonth.mock.calls.length).toBeGreaterThan(before));
+    });
   });
 
   it('opens card details without changing payment intent, dirty state, or making a mutation request', async () => {

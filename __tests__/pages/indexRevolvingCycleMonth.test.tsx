@@ -2,7 +2,7 @@
 // own cycle month (event.cycleMonth ?? selectedMonth), from both the calendar and the upcoming list.
 // buildMonthEvents / collectUpcomingPayments and the page's handlers are real; only the API client,
 // session/router, and the presentational children are stubbed so the handlers can be driven directly.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import DashboardPage from '../../pages/index';
 import { creditCardAPI, expenseAPI } from '../../src/shared/utils/frontend/apiUtils';
@@ -43,18 +43,17 @@ type Handler = (event: StubEvent) => void;
 
 jest.mock('../../src/frontend/components/DashboardCalendarSection', () => ({
   __esModule: true,
-  default: ({ calendarData, onRevolvingFull, onRevolvingMinimum, onRevolvingCancel }: {
+  default: ({ calendarData, onRevolvingFull, onRevolvingCancel, ...rest }: {
     calendarData: { eventsByDay: Map<number, StubEvent[]> };
-    onRevolvingFull: Handler; onRevolvingMinimum: Handler; onRevolvingCancel: Handler;
+    onRevolvingFull: Handler; onRevolvingCancel: Handler; [key: string]: unknown;
   }) => {
     const events = Array.from(calendarData.eventsByDay.values()).flat()
       .filter(event => event.type === 'expense' && event.source === 'revolving');
     return (
-      <section aria-label="calendar-stub">
+      <section aria-label="calendar-stub" data-has-minimum={String('onRevolvingMinimum' in rest)}>
         {events.map(event => (
           <div key={event.id} data-testid={`cal-${event.id}`}>
             <button type="button" onClick={() => onRevolvingFull(event)}>cal-full</button>
-            <button type="button" onClick={() => onRevolvingMinimum(event)}>cal-min</button>
             <button type="button" onClick={() => onRevolvingCancel(event)}>cal-undo</button>
             <button type="button" onClick={() => onRevolvingFull({ ...event, cycleMonth: undefined })}>cal-full-nocycle</button>
           </div>
@@ -65,17 +64,16 @@ jest.mock('../../src/frontend/components/DashboardCalendarSection', () => ({
 }));
 jest.mock('../../src/frontend/components/UpcomingPayments', () => ({
   __esModule: true,
-  default: ({ upcoming, onRevolvingFull, onRevolvingMinimum }: {
+  default: ({ upcoming, onRevolvingFull, ...rest }: {
     upcoming: { overdue: StubEvent[]; dueToday: StubEvent[]; dueSoon: StubEvent[] };
-    onRevolvingFull: Handler; onRevolvingMinimum: Handler;
+    onRevolvingFull: Handler; [key: string]: unknown;
   }) => {
     const events = [...upcoming.overdue, ...upcoming.dueToday, ...upcoming.dueSoon].filter(event => event.source === 'revolving');
     return (
-      <section aria-label="upcoming-stub">
+      <section aria-label="upcoming-stub" data-has-minimum={String('onRevolvingMinimum' in rest)}>
         {events.map(event => (
           <div key={event.id} data-testid={`up-${event.id}`}>
             <button type="button" onClick={() => onRevolvingFull(event)}>up-full</button>
-            <button type="button" onClick={() => onRevolvingMinimum(event)}>up-min</button>
           </div>
         ))}
       </section>
@@ -116,21 +114,18 @@ afterEach(() => { jest.useRealTimers(); });
 
 describe('home page revolving actions use event.cycleMonth (AC-15)', () => {
   const NOV_VIEW = {
-    // cash basis (DP-1): rows are keyed by DUE month and tagged with the cycle they came from
-    '2026-11': { [SP_KEY]: revolvingRow('Shopee', '2026-11-10', 10, '2026-10') },
-    '2026-12': { [SP_KEY]: revolvingRow('Shopee', '2026-12-10', 10, '2026-11') }
+    // cycle-month placement (spec-credit-card-cycle-month-placement CM-1/CM-6): rows are keyed by their CYCLE month;
+    // the Nov view pulls the Oct cycle (due 10 Nov) from monthsMap[2026-10]
+    '2026-10': { [SP_KEY]: revolvingRow('Shopee', '2026-11-10', 10, '2026-10') },
+    '2026-11': { [SP_KEY]: revolvingRow('Shopee', '2026-12-10', 10, '2026-11') }
   };
 
-  it('calendar (view 2026-11): full / undo / minimum on the Shopee 2026-10 event write and read cycle 2026-10', async () => {
+  it('calendar (view 2026-11): full / undo on the Shopee 2026-10 event write cycle 2026-10; no quick minimum (OQ-PP-4)', async () => {
     useClock(new Date(2026, 10, 5, 12, 0, 0));
     load(NOV_VIEW);
-    api.getRevolving.mockResolvedValue({ cycles: [
-      { month: '2026-10', minPaymentDue: 432, minimumPreview: { remaining: 1068, interest: 0, closingBalance: 1068 } },
-      { month: '2026-11', minPaymentDue: 999, minimumPreview: { remaining: 1, interest: 1, closingBalance: 1 } }
-    ] } as never);
     render(<DashboardPage />);
     const row = await screen.findByTestId(`cal-2026-10_${SP_KEY}`);
-    // the Nov cycle (due 10 Dec, listed under 2026-12) is not in the Nov calendar
+    // the Nov cycle (due 10 Dec, listed under 2026-11) is not in the Nov calendar
     expect(screen.queryByTestId(`cal-2026-11_${SP_KEY}`)).not.toBeInTheDocument();
 
     fireEvent.click(within(row).getByText('cal-full'));
@@ -139,13 +134,9 @@ describe('home page revolving actions use event.cycleMonth (AC-15)', () => {
     fireEvent.click(within(await screen.findByTestId(`cal-2026-10_${SP_KEY}`)).getByText('cal-undo'));
     await waitFor(() => expect(api.setRevolvingAction).toHaveBeenCalledWith(SP_ID, '2026-10', null));
 
-    fireEvent.click(within(await screen.findByTestId(`cal-2026-10_${SP_KEY}`)).getByText('cal-min'));
-    await waitFor(() => expect(api.getRevolving).toHaveBeenCalledWith({ cardId: SP_ID, month: '2026-10' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('432');
-    expect(dialog.textContent).not.toContain('999');
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันจ่ายขั้นต่ำ' })); });
-    await waitFor(() => expect(api.setRevolvingAction).toHaveBeenCalledWith(SP_ID, '2026-10', 'minimum'));
+    // OQ-PP-4: minimum/partial need a payment date — the page no longer hands a minimum handler down
+    expect(screen.getByLabelText('calendar-stub')).toHaveAttribute('data-has-minimum', 'false');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(api.setRevolvingAction).not.toHaveBeenCalledWith(SP_ID, '2026-11', expect.anything());
   });
 
@@ -157,21 +148,16 @@ describe('home page revolving actions use event.cycleMonth (AC-15)', () => {
     await waitFor(() => expect(api.setRevolvingAction).toHaveBeenCalledWith(SP_ID, '2026-11', 'full'));
   });
 
-  it('upcoming list (today 2026-11-05): full / minimum on the Shopee item write and read cycle 2026-10', async () => {
+  it('upcoming list (today 2026-11-05): full on the Shopee item writes cycle 2026-10; no quick minimum (OQ-PP-4)', async () => {
     useClock(new Date(2026, 10, 5, 12, 0, 0));
     load(NOV_VIEW);
-    api.getRevolving.mockResolvedValue({ cycles: [{ month: '2026-10', minPaymentDue: 432 }, { month: '2026-11', minPaymentDue: 999 }] } as never);
     render(<DashboardPage />);
     const item = await screen.findByTestId(`up-2026-10_${SP_KEY}`);
     fireEvent.click(within(item).getByText('up-full'));
     await waitFor(() => expect(api.setRevolvingAction).toHaveBeenCalledWith(SP_ID, '2026-10', 'full'));
 
-    fireEvent.click(within(await screen.findByTestId(`up-2026-10_${SP_KEY}`)).getByText('up-min'));
-    await waitFor(() => expect(api.getRevolving).toHaveBeenCalledWith({ cardId: SP_ID, month: '2026-10' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('432');
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันจ่ายขั้นต่ำ' })); });
-    await waitFor(() => expect(api.setRevolvingAction).toHaveBeenCalledWith(SP_ID, '2026-10', 'minimum'));
+    expect(screen.getByLabelText('upcoming-stub')).toHaveAttribute('data-has-minimum', 'false');
+    expect(api.getRevolving).not.toHaveBeenCalled();
   });
 
   it('upcoming list: a next-month item (today 2026-11-28, same-month card cycle 2026-12 due 3 Dec) writes its own cycle 2026-12', async () => {

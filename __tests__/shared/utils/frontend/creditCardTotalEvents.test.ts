@@ -35,9 +35,10 @@ it('keeps breakdown through expense formatting and splits summary totals only on
 });
 
 // AC-5 / AC-7 / AC-3: derived card rows placed on their real due date
-// Re-fixtured for spec-credit-card-due-month-placement (DP-1/DP-7): GET now puts each cross-month card row
-// in its due-month map with `cycleMonth`, and buildMonthEvents reads only monthsMap[M].
-describe('cross-month card rows (AC-5, AC-7)', () => {
+// Re-fixtured for spec-credit-card-cycle-month-placement (CM-1/CM-6, reverses DP-1/DP-7): GET puts each card row in
+// its CYCLE-month map (cycleMonth === map month), and buildMonthEvents view M also takes card rows of monthsMap[M-1]
+// whose valid resolvedDueDate falls in M (plain rows of M-1 are never read).
+describe('cross-month card rows (AC-5, AC-7, CM-6)', () => {
   const SP_KEY = 'ccr_00000000005e';
   const SP_CARD = { id: 'cc_00000000005e', name: 'Shopee SPayLater', statementDay: 'EOM', dueDay: 10 };
   const SP_PLAN = { id: 'ip_0000000000aa', cardId: SP_CARD.id };
@@ -52,15 +53,19 @@ describe('cross-month card rows (AC-5, AC-7)', () => {
     }
   });
   const sameMonthRow = { name: 'Same Month', actual: 800, paid: false, dueDay: 25, derived: true, resolvedDueDate: '2026-10-25', cycleMonth: '2026-10' };
-  // GET-shaped (DP-1): Shopee's cycle C lives in map C+1; the same-month card stays in its own month
+  const rent = { name: 'ค่าเช่า', actual: 5000, dueDay: 1 };
+  // GET-shaped (CM-1): Shopee's cycle C lives in map C (due C+1); the same-month card stays in its own month
   const monthsMap = {
-    '2026-10': { [SP_KEY]: shopeeRow('2026-09', '2026-10-10'), [SM_KEY]: sameMonthRow, rent: { name: 'ค่าเช่า', actual: 5000, dueDay: 1 } },
-    '2026-11': { [SP_KEY]: shopeeRow('2026-10', '2026-11-10'), rent: { name: 'ค่าเช่า', actual: 5000, dueDay: 1 } }
+    '2026-09': { [SP_KEY]: shopeeRow('2026-09', '2026-10-10'), rent },
+    '2026-10': { [SP_KEY]: shopeeRow('2026-10', '2026-11-10'), [SM_KEY]: sameMonthRow, rent },
+    '2026-11': { [SP_KEY]: shopeeRow('2026-11', '2026-12-10'), rent }
   };
   const cards = [SP_CARD, SM_CARD];
   const plans = [SP_PLAN];
+  const expenseEvents = (view: ReturnType<typeof buildMonthEvents>) =>
+    Array.from(view.eventsByDay.values()).flat().filter(event => event.type === 'expense');
 
-  it('AC-5: view 2026-11 places the Shopee 2026-10 row and its expanded cci_ line on day 10 with cycleMonth 2026-10', () => {
+  it('AC-5: view 2026-11 places the Shopee 2026-10 row (from monthsMap[2026-10]) and its expanded cci_ line on day 10 with cycleMonth 2026-10', () => {
     const view = buildMonthEvents({ monthKey: '2026-11', monthsMap, cards, plans });
     const day10 = (view.eventsByDay.get(10) || []).filter(event => event.type === 'expense');
     expect(day10.map(event => [event.source, event.key, event.cycleMonth, event.id, event.amount])).toEqual([
@@ -69,10 +74,11 @@ describe('cross-month card rows (AC-5, AC-7)', () => {
     ]);
     expect(day10[0].name).toBe('สินค้า 2026-10 งวด 1');
     expect(day10[0].card).toBe(SP_CARD);
-    // the Oct same-month row (due 25 Oct) is not pulled into November
-    const allKeys = Array.from(view.eventsByDay.values()).flat().map(event => event.key);
-    expect(allKeys).not.toContain(SM_KEY);
-    // monthTotals = events placed in Nov: 500 + 1000 + Nov rent 5000
+    // the Oct same-month row (due 25 Oct) is not pulled into November, and Nov's own cycle (due 10 Dec) is not placed here
+    const allEvents = expenseEvents(view);
+    expect(allEvents.map(event => event.key)).not.toContain(SM_KEY);
+    expect(allEvents.filter(event => event.cycleMonth === '2026-11').map(event => event.key)).toEqual(['rent']);
+    // monthTotals = events placed in Nov: 500 + 1000 + Nov rent 5000 (Oct rent never pulled)
     expect(view.monthTotals).toEqual({ total: 6500, paid: 0, remaining: 6500 });
   });
 
@@ -86,76 +92,109 @@ describe('cross-month card rows (AC-5, AC-7)', () => {
       [1, 'rent', '2026-10', 'ค่าเช่า']
     ]));
     expect(expense.filter(([, , cycle]) => cycle === '2026-10').map(([, key]) => key).sort()).toEqual(['rent', SM_KEY].sort());
-    // the plain Sep row path is never consulted from M-1 (only card rows with resolvedDueDate)
+    // the plain Sep rent row is never consulted from M-1 (only card rows with resolvedDueDate in M)
     expect(expense).toHaveLength(4);
   });
 
   it('plain rows and card rows without resolvedDueDate from M-1 are never pulled in', () => {
     const view = buildMonthEvents({
       monthKey: '2026-11',
-      monthsMap: { '2026-10': { rent: { name: 'ค่าเช่า', actual: 5000, dueDay: 1 }, [SP_KEY]: { name: 'legacy', actual: 10, dueDay: 10 } } },
+      monthsMap: { '2026-10': { rent, [SP_KEY]: { name: 'legacy', actual: 10, dueDay: 10 } } },
       cards, plans
     });
-    expect(Array.from(view.eventsByDay.values()).flat().filter(e => e.type === 'expense')).toEqual([]);
+    expect(expenseEvents(view)).toEqual([]);
     expect(view.windowState).toBe('future');
   });
 
-  it('DP-7: future view with only M-1 present shows no card events (no M-1 pull any more)', () => {
+  it('card rows only: a plain M-1 row with a valid resolvedDueDate in M is not pulled, while a ccr_ row of the same shape is', () => {
+    const plainWithDate = { name: 'plain dated', actual: 700, paid: false, dueDay: 10, resolvedDueDate: '2026-11-10' };
+    const view = buildMonthEvents({
+      monthKey: '2026-11',
+      monthsMap: { '2026-10': { plainDated: plainWithDate, [SM_KEY]: { ...sameMonthRow, resolvedDueDate: '2026-11-10' } } },
+      cards, plans
+    });
+    const keys = expenseEvents(view).map(event => event.key);
+    expect(keys).toContain(SM_KEY);
+    expect(keys).not.toContain('plainDated');
+  });
+
+  it('mandatory 8: an M-1 card row without a valid resolvedDueDate is not pulled and appears only once, in view M-1', () => {
+    const { resolvedDueDate: _omit, ...noDate } = shopeeRow('2026-10', '2026-11-10');
+    const map = { '2026-10': { [SP_KEY]: noDate }, '2026-11': {} };
+    const oct = buildMonthEvents({ monthKey: '2026-10', monthsMap: map, cards, plans });
+    const nov = buildMonthEvents({ monthKey: '2026-11', monthsMap: map, cards, plans });
+    // view M-1 places it through the dueDay fallback (10 Oct) ...
+    expect((oct.eventsByDay.get(10) || []).filter(e => e.type === 'expense').map(e => e.key)).toEqual(['cci_0000000000aa_01', SP_KEY]);
+    // ... and view M never pulls it a second time
+    expect(expenseEvents(nov)).toEqual([]);
+    // the same applies to an impossible date and to a legacy cci_ row without a date
+    const legacyCci = buildMonthEvents({
+      monthKey: '2026-11',
+      monthsMap: { '2026-10': { cci_0000000000aa_01: { name: 'legacy cci', actual: 500, dueDay: 10 } } },
+      cards, plans
+    });
+    expect(expenseEvents(legacyCci)).toEqual([]);
+  });
+
+  it('mandatory 8 / CM-6: a view with no monthsMap[M] still renders the pulled M-1 event (future banner allowed)', () => {
     const view = buildMonthEvents({ monthKey: '2026-12', monthsMap: { '2026-11': { [SP_KEY]: shopeeRow('2026-11', '2026-12-10') } }, cards, plans });
     expect(view.windowState).toBe('future');
-    expect(Array.from(view.eventsByDay.values()).flat().filter(e => e.type === 'expense')).toEqual([]);
+    expect((view.eventsByDay.get(10) || []).filter(e => e.type === 'expense').map(e => [e.key, e.cycleMonth])).toEqual([
+      ['cci_0000000000aa_01', '2026-11'],
+      [SP_KEY, '2026-11']
+    ]);
   });
 
-  it('DP-AC-7: view 2026-11 never reads monthsMap[2026-10]', () => {
+  it('CM-6: view 2026-11 reads monthsMap[2026-10] for card rows only', () => {
     const reads: string[] = [];
     const spied: Record<string, unknown> = {};
     Object.entries(monthsMap).forEach(([month, rows]) => {
       Object.defineProperty(spied, month, { enumerable: true, get: () => { reads.push(month); return rows; } });
     });
     const view = buildMonthEvents({ monthKey: '2026-11', monthsMap: spied as typeof monthsMap, cards, plans });
-    expect(reads).not.toContain('2026-10');
+    expect(reads).toContain('2026-10');
     expect(reads).toContain('2026-11');
+    expect(reads).not.toContain('2026-09');
     expect((view.eventsByDay.get(10) || []).filter(e => e.type === 'expense').map(e => e.cycleMonth)).toEqual(['2026-10', '2026-10']);
+    expect((view.eventsByDay.get(1) || []).filter(e => e.type === 'expense').map(e => e.cycleMonth)).toEqual(['2026-11']);
   });
 
-  it('DP-AC-7: no event id appears twice in any view, and each Shopee cycle appears in exactly one view', () => {
+  it('CM-6: no event id appears twice in any view, and each Shopee cycle appears in exactly one view', () => {
     const shopeeCycles: string[] = [];
-    ['2026-10', '2026-11'].forEach(monthKey => {
+    ['2026-10', '2026-11', '2026-12'].forEach(monthKey => {
       const view = buildMonthEvents({ monthKey, monthsMap, cards, plans });
       const ids = Array.from(view.eventsByDay.values()).flat().map(e => e.id);
       expect(new Set(ids).size).toBe(ids.length);
-      Array.from(view.eventsByDay.values()).flat()
-        .filter(e => e.type === 'expense' && e.key === SP_KEY)
+      expenseEvents(view)
+        .filter(e => e.key === SP_KEY)
         .forEach(e => shopeeCycles.push(e.cycleMonth as string));
     });
-    expect(shopeeCycles.sort()).toEqual(['2026-09', '2026-10']);
+    expect(shopeeCycles.sort()).toEqual(['2026-09', '2026-10', '2026-11']);
   });
 
-  it('DP-AC-7: calendar monthTotals card part equals the 2026-11 table card total', () => {
+  it('XM R-3 (accepted again): the calendar card part of view 2026-11 comes from cycle 2026-10, not the 2026-11 table row', () => {
     const view = buildMonthEvents({ monthKey: '2026-11', monthsMap, cards, plans });
-    const cardEventTotal = Array.from(view.eventsByDay.values()).flat()
-      .filter(e => e.type === 'expense' && e.source !== 'plain')
-      .reduce((sum, e) => sum + Number(e.amount), 0);
-    const tableCardTotal = Object.entries(monthsMap['2026-11'])
-      .filter(([rowKey]) => rowKey.startsWith('ccr_'))
-      .reduce((sum, [, r]) => sum + Number((r as { actual: number }).actual), 0);
-    expect(cardEventTotal).toBe(tableCardTotal);
-    expect(cardEventTotal).toBe(1500);
-    expect(view.monthTotals.total).toBe(tableCardTotal + 5000);
+    const cardEvents = expenseEvents(view).filter(e => e.source !== 'plain');
+    expect(cardEvents.every(e => e.cycleMonth === '2026-10')).toBe(true);
+    expect(cardEvents.reduce((sum, e) => sum + Number(e.amount), 0)).toBe(monthsMap['2026-10'][SP_KEY].actual);
   });
 
-  it('DP-7: a card row without cycleMonth falls back to the view month; a resolvedDueDate outside M is skipped', () => {
+  it('a card row without cycleMonth falls back to its source month; a resolvedDueDate outside M in map M is skipped', () => {
     const { cycleMonth: _c, ...noCycle } = shopeeRow('2026-11', '2026-11-10');
     const fallback = buildMonthEvents({ monthKey: '2026-11', monthsMap: { '2026-11': { [SP_KEY]: noCycle } }, cards, plans });
     expect((fallback.eventsByDay.get(10) || []).filter(e => e.type === 'expense').map(e => e.cycleMonth)).toEqual(['2026-11', '2026-11']);
-    // stale/mixed payload: a row whose resolvedDueDate is in Dec sitting in the Nov map is not placed
+    // pulled from M-1 without cycleMonth → labelled with the source month M-1
+    const { cycleMonth: _c2, ...noCyclePrev } = shopeeRow('2026-10', '2026-11-10');
+    const pulled = buildMonthEvents({ monthKey: '2026-11', monthsMap: { '2026-10': { [SP_KEY]: noCyclePrev } }, cards, plans });
+    expect((pulled.eventsByDay.get(10) || []).filter(e => e.type === 'expense').map(e => e.cycleMonth)).toEqual(['2026-10', '2026-10']);
+    // a row whose resolvedDueDate is in Dec sitting in the Nov map is placed in Dec, not Nov
     const stale = buildMonthEvents({ monthKey: '2026-11', monthsMap: { '2026-11': { [SP_KEY]: shopeeRow('2026-11', '2026-12-10') } }, cards, plans });
-    expect(Array.from(stale.eventsByDay.values()).flat().filter(e => e.type === 'expense')).toEqual([]);
-    // a malformed cycleMonth is ignored (view month used)
+    expect(expenseEvents(stale)).toEqual([]);
+    // a malformed cycleMonth is ignored (source month used)
     const junk = buildMonthEvents({ monthKey: '2026-11', monthsMap: { '2026-11': { [SP_KEY]: { ...shopeeRow('2026-10', '2026-11-10'), cycleMonth: '2026-13' } } }, cards, plans });
     expect((junk.eventsByDay.get(10) || []).filter(e => e.type === 'expense').map(e => e.cycleMonth)).toEqual(['2026-11', '2026-11']);
     // cycleMonth on a plain row never changes its cycle label
-    const plain = buildMonthEvents({ monthKey: '2026-11', monthsMap: { '2026-11': { rent: { name: 'ค่าเช่า', actual: 5000, dueDay: 1, cycleMonth: '2026-10' } } }, cards, plans });
+    const plain = buildMonthEvents({ monthKey: '2026-11', monthsMap: { '2026-11': { rent: { ...rent, cycleMonth: '2026-10' } } }, cards, plans });
     expect((plain.eventsByDay.get(1) || []).filter(e => e.type === 'expense').map(e => e.cycleMonth)).toEqual(['2026-11']);
   });
 
@@ -180,7 +219,7 @@ describe('cross-month card rows (AC-5, AC-7)', () => {
     expect((inMonth.eventsByDay.get(10) || []).filter(e => e.type === 'expense').map(e => e.cycleMonth)).toEqual(['2026-02', '2026-02']);
     // from M-1: the invalid date never pulls the January row into February
     const fromPrev = buildMonthEvents({ monthKey: '2026-02', monthsMap: { '2026-01': { [SP_KEY]: shopeeRow('2026-01', '2026-02-30') } }, cards, plans });
-    expect(Array.from(fromPrev.eventsByDay.values()).flat().filter(e => e.type === 'expense')).toEqual([]);
+    expect(expenseEvents(fromPrev)).toEqual([]);
   });
 
   it('AC-7: today 2026-11-05 lists the Shopee 2026-10 obligation in dueSoon with isoDate 2026-11-10', () => {
@@ -193,4 +232,76 @@ describe('cross-month card rows (AC-5, AC-7)', () => {
     // not reported again as overdue on 10 Oct (that is the Sep cycle's date and today's view excludes Oct)
     expect(upcoming.overdue.filter(event => event.card?.id === SP_CARD.id)).toEqual([]);
   });
+});
+
+// CM-AC-8: Krungsri T1-shaped card (statement 15 / due 4, offset 1), GET-shaped maps per CM-1.
+describe('cycle-month placement calendar (CM-AC-8)', () => {
+  const T1_KEY = 'ccr_e11f636c2aa0';
+  const T1_CARD = { id: 'cc_e11f636c2aa0', name: 'Krungsri T1', statementDay: 15, dueDay: 4 };
+  const plans = [{ id: 'ip_5389d632ea70', cardId: T1_CARD.id }, { id: 'ip_7b1ff1688332', cardId: T1_CARD.id }];
+  const t1Row = (cycleMonth: string, resolvedDueDate: string, lines: { key: string; amount: number; paid: boolean }[]) => ({
+    name: 'ยอดบัตร Krungsri T1', actual: lines.reduce((sum, line) => sum + line.amount, 0), paid: lines.every(line => line.paid),
+    account: 'กรุงศรี', dueDay: 4, derived: true, resolvedDueDate, cycleMonth,
+    breakdown: {
+      installmentTotal: lines.reduce((sum, line) => sum + line.amount, 0),
+      installments: lines.map(line => ({ ...line, name: line.key })),
+      revolving: { newSpend: 0, carriedBalance: 0, cashbackAmount: 0, totalDue: 0, minPaymentDue: 0, amountDue: 0, paymentAction: null }
+    }
+  });
+  const monthsMap = {
+    '2026-11': { [T1_KEY]: t1Row('2026-11', '2026-12-04', [{ key: 'cci_5389d632ea70_01', amount: 4129.6, paid: true }]) },
+    '2026-12': {
+      [T1_KEY]: t1Row('2026-12', '2027-01-04', [
+        { key: 'cci_5389d632ea70_02', amount: 4129.6, paid: false },
+        { key: 'cci_7b1ff1688332_01', amount: 647, paid: false }
+      ]),
+      groceries: { name: 'ของใช้', actual: 900, dueDay: 4 }
+    }
+  };
+  const cards = [T1_CARD];
+  const placed = (monthKey: string) => Array.from(buildMonthEvents({ monthKey, monthsMap, cards, plans }).eventsByDay.entries())
+    .flatMap(([day, events]) => events.filter(e => e.type === 'expense').map(e => [day, e.key, e.cycleMonth, e.id]));
+
+  it('view 2027-01 (no monthsMap[2027-01]) places the cycle-2026-12 row lines on day 4, taken from monthsMap[2026-12]', () => {
+    expect(placed('2027-01')).toEqual([
+      [4, 'cci_5389d632ea70_02', '2026-12', '2026-12_cci_5389d632ea70_02'],
+      [4, 'cci_7b1ff1688332_01', '2026-12', '2026-12_cci_7b1ff1688332_01']
+    ]);
+  });
+
+  it('view 2026-12 places the cycle-2026-11 row on 4 Dec plus its own plain row, never the cycle-2026-12 card row', () => {
+    expect(placed('2026-12')).toEqual(expect.arrayContaining([
+      [4, 'cci_5389d632ea70_01', '2026-11', '2026-11_cci_5389d632ea70_01'],
+      [4, 'groceries', '2026-12', '2026-12_groceries']
+    ]));
+    expect(placed('2026-12').filter(([, , cycle, id]) => cycle === '2026-12' && id !== '2026-12_groceries')).toEqual([]);
+    // the plain row of 2026-12 never appears in view 2027-01
+    expect(placed('2027-01').map(([, key]) => key)).not.toContain('groceries');
+  });
+
+  it('no event id appears twice across views 2026-11..2027-01', () => {
+    const ids = ['2026-11', '2026-12', '2027-01'].flatMap(month => placed(month).map(([, , , id]) => id));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+// mandatory 9: loan ccr_ rows are offset 0 — table placement and calendar placement unchanged.
+it('loan-card regression: a loan ccr_ row due in its own month is placed only in that view', () => {
+  const LOAN_KEY = 'ccr_0000000010a0';
+  const loanCard = { id: 'cc_0000000010a0', name: 'สินเชื่อ', cardType: 'personal_loan', statementDay: 15, dueDay: 4 };
+  const loanRow = {
+    name: 'ค่างวดสินเชื่อส่วนบุคคล สินเชื่อ', actual: 3000, paid: false, account: 'ttb', dueDay: 4, derived: true,
+    resolvedDueDate: '2026-12-04', cycleMonth: '2026-12', cardType: 'personal_loan',
+    breakdown: {
+      installmentTotal: 3000,
+      installments: [{ key: 'cci_0000000010aa_03', name: 'งวด 3', amount: 3000, paid: false }],
+      revolving: { newSpend: 0, carriedBalance: 0, cashbackAmount: 0, totalDue: 0, minPaymentDue: 0, amountDue: 0, paymentAction: null }
+    }
+  };
+  const monthsMap = { '2026-12': { [LOAN_KEY]: loanRow } };
+  const args = { monthsMap, cards: [loanCard], plans: [{ id: 'ip_0000000010aa', cardId: loanCard.id }] };
+  const dec = buildMonthEvents({ monthKey: '2026-12', ...args });
+  const jan = buildMonthEvents({ monthKey: '2027-01', ...args });
+  expect((dec.eventsByDay.get(4) || []).filter(e => e.type === 'expense').map(e => [e.key, e.cycleMonth])).toEqual([['cci_0000000010aa_03', '2026-12']]);
+  expect(Array.from(jan.eventsByDay.values()).flat().filter(e => e.type === 'expense')).toEqual([]);
 });

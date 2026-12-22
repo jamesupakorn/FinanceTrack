@@ -70,8 +70,8 @@ export default function TaxTable({ selectedMonth: _selectedMonth, salaryUpdateTr
     event.target.select();
   };
 
-  // กล่องยืนยันลบปี (ADR-006 ห้าม window.confirm) — รูปแบบเดียวกับ RevolvingConfirmDialog
-  // (ExpenseCalendarModal.js:44-114) แต่เป็น component เดียวกันเลย (เจ้าของทั้งปุ่มเปิดและกล่อง
+  // กล่องยืนยันลบปี (ADR-006 ห้าม window.confirm) — รูปแบบเดียวกับ UnsavedChangesDialog
+  // (กล่องยืนยันเดิมใน ExpenseCalendarModal ถูกลบแล้ว) แต่เป็น component เดียวกันเลย (เจ้าของทั้งปุ่มเปิดและกล่อง
   // เหมือน UnsavedChangesDialog.js) จึงคืน focus ให้ปุ่มที่เปิดแบบ self-contained ผ่าน document.activeElement
   // แทนที่จะรับ restoreFocusRef จากภายนอก
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -178,7 +178,7 @@ export default function TaxTable({ selectedMonth: _selectedMonth, salaryUpdateTr
   };
 
   // เปิดกล่อง: จำปุ่มที่เปิดไว้ก่อน แล้วหน่วง 40ms ค่อยย้าย focus เข้ากล่อง (ให้ผ่านช่วง mount —
-  // รูปแบบเดียวกับ RevolvingConfirmDialog/UnsavedChangesDialog) ปิดกล่อง (ทุกทาง): คืน focus ให้ปุ่มเดิม
+  // รูปแบบเดียวกับ UnsavedChangesDialog) ปิดกล่อง (ทุกทาง): คืน focus ให้ปุ่มเดิม
   useEffect(() => {
     if (!confirmDeleteOpen) return undefined;
     deleteTriggerRef.current = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;

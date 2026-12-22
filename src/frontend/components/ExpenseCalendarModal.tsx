@@ -9,18 +9,18 @@
  * เพราะจะนับซ้ำ (BR-CC-019 / AC-65) cards/plans ใช้แค่ตกแต่ง (ชื่อ/สี/งวด n/N) และเป็น action target
  *
  * focus trap / Esc / focus-restore ใช้ getTabbableElements() จาก shared/utils/frontend/focusTrap.ts
- * ต่างจาก CreditCardForm 2 จุด เพราะที่นี่มีกล่องยืนยันซ้อนอยู่ (RevolvingConfirmDialog):
  * 1) การคืน focus ให้ปุ่มที่เปิด แยกไปอยู่ใน effect ที่ผูกกับ [open] อย่างเดียว
- * 2) กล่องยืนยันเป็นเจ้าของปุ่ม Esc ของตัวเอง แต่ Tab ต้องถูกดักตลอดเวลา และดักที่กล่องบนสุด
- * 3) รายการ focusable ต้องกรองเหลือเฉพาะตัวที่ Tab ไปถึงได้จริง (getTabbableElements)
+ * 2) รายการ focusable ต้องกรองเหลือเฉพาะตัวที่ Tab ไปถึงได้จริง (getTabbableElements)
+ *
+ * ไม่มีปุ่ม "จ่ายขั้นต่ำ" ด่วนอีกต่อไป (OQ-PP-4): ขั้นต่ำ/บางส่วนต้องมีวันจ่ายเพื่อคิดดอกเบี้ยรายวัน
+ * ExpenseCalendar จึงแสดงลิงก์ไปบันทึกที่หน้าบัตรแทน — กล่องยืนยันขั้นต่ำเดิม (RevolvingConfirmDialog) ถูกลบ
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import ExpenseCalendar from './ExpenseCalendar';
 import { Icons } from './Icons';
 import { expenseAPI, creditCardAPI } from '../../shared/utils/frontend/apiUtils';
 import { showToast } from '../../shared/utils/frontend/toast';
-import { formatCurrency } from '../../shared/utils/frontend/numberUtils';
 import { buildMonthEvents } from '../../shared/utils/frontend/expenseEvents';
 import { getTabbableElements } from '../../shared/utils/frontend/focusTrap';
 import { useBackToClose } from '../../shared/utils/frontend/useBackToClose';
@@ -32,20 +32,15 @@ import {
 // Graphite class constants (ไฟล์นี้ถือของตัวเอง — รูปแบบเดียวกับ DashboardCalendarSection.tsx)
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
 const MOTION = 'transition-colors duration-fast ease-graphite motion-reduce:transition-none';
-// z-[110]/z-[120] อยู่เหนือ bottom nav (z-[100]) ตาม overlay ladder ของแอป (D-8) และไม่มีเบลอพื้นหลัง
+// z-[110] อยู่เหนือ bottom nav (z-[100]) ตาม overlay ladder ของแอป (D-8) และไม่มีเบลอพื้นหลัง
 const BACKDROP_BASE = 'fixed inset-0 flex items-stretch justify-center overflow-y-auto bg-scrim p-0 md:items-center md:p-space-5';
 const CAL_BACKDROP = `${BACKDROP_BASE} z-[110]`;
-const CONFIRM_BACKDROP = `${BACKDROP_BASE} z-[120]`;
 const PANEL_BASE = 'flex w-full flex-col border border-border-default shadow-elev-3 h-dvh max-h-dvh rounded-none md:h-auto md:max-h-[calc(100dvh-40px)] md:rounded-lg';
 const CAL_PANEL = `${PANEL_BASE} bg-surface-1 md:max-w-[960px]`;
-const CONFIRM_PANEL = `${PANEL_BASE} bg-surface-3 md:max-w-[440px]`;
 const MODAL_HEADER = 'flex shrink-0 items-center justify-between gap-space-3 border-b border-border-default px-space-5 py-space-4';
 const MODAL_TITLE = 'm-0 inline-flex items-center gap-space-2 text-lg font-semibold text-primary';
 const MODAL_BODY = 'flex min-h-0 flex-1 flex-col gap-space-4 overflow-y-auto p-space-3 pb-[calc(var(--space-3)+env(safe-area-inset-bottom,0px))] md:p-space-4';
-const MODAL_FOOTER = 'flex shrink-0 flex-col-reverse gap-space-2 border-t border-border-default px-space-5 py-space-4 pb-[calc(var(--space-4)+env(safe-area-inset-bottom,0px))] md:flex-row md:items-center md:justify-end md:pb-space-4';
 const CLOSE_BUTTON = `inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-sm border border-border-interactive bg-transparent p-0 text-secondary hover:bg-surface-2 ${MOTION} ${FOCUS_RING}`;
-const BTN_SECONDARY = `min-h-11 w-full rounded-full border border-border-interactive bg-transparent px-space-5 font-semibold text-primary hover:bg-surface-2 md:w-auto ${MOTION} ${FOCUS_RING}`;
-const BTN_DANGER = `min-h-11 w-full rounded-full border border-neg bg-neg/10 px-space-5 font-semibold text-neg disabled:cursor-not-allowed disabled:opacity-60 md:w-auto ${MOTION} ${FOCUS_RING}`;
 const RETRY_BUTTON = `min-h-11 rounded-sm border border-border-interactive bg-surface-2 px-space-4 text-sm font-semibold text-primary ${MOTION} ${FOCUS_RING}`;
 
 type CalendarData = ReturnType<typeof buildMonthEvents>;
@@ -53,119 +48,28 @@ type CalendarEvent = CalendarData['unscheduledEvents'][number];
 type CalendarCard = NonNullable<Parameters<typeof buildMonthEvents>[0]['cards']>[number];
 type CalendarPlan = NonNullable<Parameters<typeof buildMonthEvents>[0]['plans']>[number];
 
-interface MinimumPreview {
-  remaining: number;
-  interest: number;
-  closingBalance: number;
-}
-
-interface ConfirmState {
-  event: CalendarEvent;
-  minPaymentDue: number;
-  preview: MinimumPreview;
-}
-
-interface RevolvingConfirmDialogProps {
-  open: boolean;
-  dialogRef: { current: HTMLDivElement | null };
-  restoreFocusRef?: { current: HTMLButtonElement | null };
-  cardName?: string;
-  minPaymentDue?: number;
-  preview?: MinimumPreview;
-  busy: boolean;
-  onCancel?: () => void;
-  onConfirm: () => void | Promise<void>;
-}
-
 interface ExpenseCalendarModalProps {
   open: boolean;
   onClose?: (result: { changed: boolean }) => void;
+  /** ปุ่มที่ผู้ใช้กดเปิดปฏิทิน (Layout เป็นผู้จด) — ใช้คืน focus แทนการเดาจาก document.activeElement */
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  /** ตัวสำรองเมื่อปุ่มที่เปิดมองไม่เห็นแล้ว (เช่น resize ข้าม lg ระหว่างเปิด) — ลองตามลำดับ */
+  fallbackFocusRefs?: Array<RefObject<HTMLElement | null>>;
 }
 
-/**
- * กล่องยืนยัน "จ่ายขั้นต่ำ" — เพราะมันสร้างหนี้ยกไปเดือนหน้าพร้อมดอกเบี้ย (BR-CC-015)
- * รูปแบบเดียวกับ ConfirmDialog ใน pages/credit-cards.js ใช้ Tailwind + Graphite tokens (ไม่พึ่งโมดูล CSS ร่วม)
- * ตัวเลขทุกตัวมาจาก minimumPreview ที่ server คำนวณให้ — ไม่คำนวณเงินเอง (ADR-011)
- */
-export function RevolvingConfirmDialog({
-  open, dialogRef, restoreFocusRef, cardName, minPaymentDue, preview, busy, onCancel, onConfirm
-}: RevolvingConfirmDialogProps) {
-  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  // Back on this confirm dialog = Escape = backdrop = ✕ = "ยกเลิก" = onCancel (R-SBC-8). It is the
-  // top of the overlay stack while open (pushed after the main calendar's own entry), so Back closes
-  // it first, same ordering the Escape handler already special-cases (:238). Called above the early
-  // `return null` below (hooks rule).
-  useBackToClose(open, () => onCancel?.());
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const handleEsc = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onCancel?.();
-      }
-    };
-    document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
-  }, [open, onCancel]);
-
-  // ย้าย focus เข้ากล่องนี้ทันทีที่เปิด ไม่งั้น screen reader ไม่ประกาศ alertdialog เลย (BR-CC-015)
-  // ปุ่ม "จ่ายขั้นต่ำ" ถูก disable ระหว่างรอ preview เบราว์เซอร์จึงทิ้ง focus ไว้ที่ <body> ก่อนกล่องนี้เปิด
-  // หน่วง 40ms รูปแบบเดียวกับโมดัลหลัก (ให้ผ่านช่วง mount) และผูก dep กับ [open] เท่านั้นตามบทเรียน BUG-2
-  useEffect(() => {
-    if (!open) return undefined;
-    const opener = typeof document !== 'undefined' ? document.activeElement as (HTMLElement & { disabled?: boolean }) | null : null;
-    const timer = setTimeout(() => cancelButtonRef.current?.focus(), 40);
-    return () => {
-      clearTimeout(timer);
-      // ปิดกล่อง: คืน focus ให้ปุ่มเดิมถ้ายังกดได้จริง ไม่งั้นให้ปุ่มปิดของปฏิทิน — ห้ามปล่อยตกไปที่ <body>
-      // ถ้าปฏิทินกำลังปิดตามไปด้วย ปุ่มปิดจะหลุดจาก DOM แล้ว จึงข้ามไป ปล่อยให้ effect ของโมดัลหลัก
-      // คืน focus ให้ปุ่มที่เปิดปฏิทินตามเดิม (อย่าไปแย่งงานของมัน)
-      const usableOpener = opener && opener !== document.body && opener.isConnected && !opener.disabled;
-      const fallback = restoreFocusRef?.current?.isConnected ? restoreFocusRef.current : null;
-      const target = usableOpener ? opener : fallback;
-      target?.focus?.();
-    };
-  }, [open, restoreFocusRef]);
-
-  if (!open) return null;
-
-  const message = `จ่าย ${formatCurrency(minPaymentDue ?? 0)} ฿ วันนี้ · ยอด ${formatCurrency(preview?.remaining ?? 0)} ฿ `
-    + `จะถูกยกไปเดือนหน้าพร้อมดอกเบี้ย ${formatCurrency(preview?.interest ?? 0)} ฿ (รวม ${formatCurrency(preview?.closingBalance ?? 0)} ฿)`;
-
-  return (
-    <div className={CONFIRM_BACKDROP} role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onCancel?.();
-    }}>
-      <div
-        ref={dialogRef}
-        className={CONFIRM_PANEL}
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={`จ่ายขั้นต่ำ · ${cardName || ''}`}
-      >
-        <div className={MODAL_HEADER}>
-          <h2 className={MODAL_TITLE}>{`จ่ายขั้นต่ำ · ${cardName || ''}`}</h2>
-          <button type="button" className={CLOSE_BUTTON} onClick={onCancel} aria-label="ปิด">
-            <Icons.X size={18} />
-          </button>
-        </div>
-        <div className={MODAL_BODY}>
-          <p className="m-0 text-sm text-secondary">{message}</p>
-        </div>
-        <div className={MODAL_FOOTER}>
-          <button ref={cancelButtonRef} type="button" className={BTN_SECONDARY} onClick={onCancel}>ยกเลิก</button>
-          <button type="button" className={BTN_DANGER} onClick={onConfirm} disabled={busy}>
-            {busy ? 'กำลังดำเนินการ...' : 'ยืนยันจ่ายขั้นต่ำ'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+/** อยู่ใน DOM และไม่ถูกซ่อนด้วย display:none / visibility:hidden / hidden attr ของตัวเองหรือบรรพบุรุษ */
+function isFocusableVisible(el: HTMLElement | null | undefined): el is HTMLElement {
+  if (!el || !el.isConnected || typeof window === 'undefined') return false;
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    if (node.hidden) return false;
+    const style = window.getComputedStyle(node);
+    if (style.display === 'none') return false;
+    if (node === el && style.visibility === 'hidden') return false;
+  }
+  return true;
 }
 
-export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarModalProps) {
+export default function ExpenseCalendarModal({ open, onClose, returnFocusRef, fallbackFocusRefs }: ExpenseCalendarModalProps) {
   const [monthKey, setMonthKey] = useState(() => getCurrentMonthKey());
   const [monthsMap, setMonthsMap] = useState<Record<string, unknown>>({});
   const [cards, setCards] = useState<CalendarCard[]>([]);
@@ -173,11 +77,8 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingKeys, setPendingKeys] = useState<string[]>([]);
-  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const changedRef = useRef(false);
@@ -211,9 +112,13 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
   // เปิดโมดัล: จำปุ่มที่เปิด, กลับไปเดือนปัจจุบันเสมอ (J11), โหลดข้อมูลใหม่ 1 ครั้งต่อการเปิด
   useEffect(() => {
     if (!open) return undefined;
-    triggerRef.current = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+    // ลำดับ: ปุ่มที่ Layout จดไว้ → document.activeElement ถ้าไม่ใช่ body → null (ตัวสำรองตัดสินตอนปิด)
+    const recorded = returnFocusRef?.current ?? null;
+    const active = typeof document !== 'undefined' ? document.activeElement as HTMLElement | null : null;
+    triggerRef.current = recorded && recorded.isConnected
+      ? recorded
+      : (active && active !== document.body ? active : null);
     setMonthKey(getCurrentMonthKey());
-    setConfirmState(null);
     changedRef.current = false;
     loadData();
     const timer = setTimeout(() => closeButtonRef.current?.focus(), 40);
@@ -232,31 +137,33 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
   // (ห้ามรวมไว้ใน cleanup ของ effect ด้านล่าง: dep ของมันเปลี่ยนระหว่างโมดัลยังเปิดอยู่)
   useEffect(() => {
     if (!open) return undefined;
-    return () => { triggerRef.current?.focus?.(); };
-  }, [open]);
+    return () => {
+      const trigger = triggerRef.current;
+      if (isFocusableVisible(trigger)) { trigger.focus?.(); return; }
+      const fallback = (fallbackFocusRefs || []).map(ref => ref.current).find(isFocusableVisible);
+      fallback?.focus?.();
+    };
+    // อ่าน ref ตอนปิดเท่านั้น — dep ต้องเป็น [open] อย่างเดียว (ดูคอมเมนต์ด้านบน)
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Escape ปิด · Tab วนอยู่ในโมดัล (คัดลอกจาก CreditCardForm.js:78-106) — cleanup ถอด listener เท่านั้น
   useEffect(() => {
     if (!open) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        // กล่องยืนยัน "จ่ายขั้นต่ำ" มี Esc handler ของตัวเอง — อย่าปิดปฏิทินทั้งก้อนทับกัน
-        // (จำกัดเฉพาะสาขา Escape เท่านั้น — Tab ต้องถูกดักตลอดเวลาที่โมดัลเปิด)
-        if (confirmState) return;
         event.stopPropagation();
         handleClose();
         return;
       }
       if (event.key !== 'Tab') return;
-      // ดักที่กล่องบนสุด: ถ้ากล่องยืนยันเปิดอยู่ Tab ต้องวนอยู่ในกล่องยืนยัน ไม่ใช่ปฏิทินที่อยู่ข้างหลัง
-      const trapRoot = (confirmState && confirmDialogRef.current) || dialogRef.current;
+      const trapRoot = dialogRef.current;
       if (!trapRoot) return;
       const focusable = getTabbableElements(trapRoot);
       if (!focusable.length) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (!trapRoot.contains(document.activeElement)) {
-        // focus อยู่นอกกล่องบนสุด (เช่นเพิ่งเปิดกล่องยืนยัน) — ดึงกลับเข้ามาแทนที่จะปล่อยหลุด
+        // focus อยู่นอกโมดัล — ดึงกลับเข้ามาแทนที่จะปล่อยหลุด
         event.preventDefault();
         first.focus();
       } else if (event.shiftKey && document.activeElement === first) {
@@ -269,7 +176,7 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [open, confirmState, handleClose]);
+  }, [open, handleClose]);
 
   const cardById = useMemo(() => new Map(cards.map(card => [card.id, card])), [cards]);
   const planById = useMemo(() => new Map(plans.map(plan => [plan.id, plan])), [plans]);
@@ -356,50 +263,9 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
     }
   };
 
-  // จ่ายขั้นต่ำต้องยืนยันก่อน เพราะมันสร้างหนี้ยกไปเดือนหน้าพร้อมดอกเบี้ย (เหมือน credit-cards.js)
-  const handleRevolvingMinimumClick = async (event: CalendarEvent): Promise<void> => {
-    if (!event.card) return;
-    // รอบบิลของ event (อาจเป็นเดือนก่อนหน้าเมื่อวันครบกำหนดข้ามเดือน) — ไม่ใช่เดือนที่กำลังดู
-    const cycleMonth = event.cycleMonth ?? monthKey;
-    setBusy(event.key, true);
-    try {
-      const response = await creditCardAPI.getRevolving({ cardId: event.card.id, month: cycleMonth });
-      const cycle = (response?.cycles || []).find((item: { month: string }) => item.month === cycleMonth);
-      setConfirmState({
-        event,
-        minPaymentDue: cycle?.minPaymentDue ?? 0,
-        preview: cycle?.minimumPreview || { remaining: 0, interest: 0, closingBalance: 0 }
-      });
-    } catch (error) {
-      const message = (error as { message?: string } | null)?.message;
-      showToast(message || 'โหลดข้อมูลยอดหมุนเวียนไม่สำเร็จ', 'error');
-    } finally {
-      setBusy(event.key, false);
-    }
-  };
-
-  const handleConfirmMinimum = async (): Promise<void> => {
-    const event = confirmState?.event;
-    if (!event?.card) { setConfirmState(null); return; }
-    setConfirmBusy(true);
-    try {
-      await creditCardAPI.setRevolvingAction(event.card.id, event.cycleMonth ?? monthKey, 'minimum');
-      changedRef.current = true;
-      notifyWriteSaved('บันทึกการชำระขั้นต่ำแล้ว', await refreshExpenseRows());
-      setConfirmState(null);
-    } catch (error) {
-      const message = (error as { message?: string } | null)?.message;
-      showToast(message || 'บันทึกไม่สำเร็จ', 'error');
-    } finally {
-      setConfirmBusy(false);
-    }
-  };
-
   const handleNavigateMonth = (delta: number) => setMonthKey(prev => addMonths(prev, delta));
 
-  // Back on the main calendar dialog = Escape = backdrop = ✕ = handleClose (R-SBC-8). The nested
-  // RevolvingConfirmDialog pushes its own entry above this one when it opens, so the generic overlay
-  // stack (D3) closes it first on Back, top-most first — no extra wiring needed here beyond this call.
+  // Back on the main calendar dialog = Escape = backdrop = ✕ = handleClose (R-SBC-8).
   // Called above the early `return null` below (hooks rule).
   useBackToClose(open, handleClose);
 
@@ -458,24 +324,12 @@ export default function ExpenseCalendarModal({ open, onClose }: ExpenseCalendarM
               pendingKeys={pendingKeys}
               onToggleInstallment={handleToggleInstallment}
               onRevolvingFull={handleRevolvingFull}
-              onRevolvingMinimum={handleRevolvingMinimumClick}
               onRevolvingCancel={handleRevolvingCancel}
             />
           )}
         </div>
       </div>
 
-      <RevolvingConfirmDialog
-        open={Boolean(confirmState)}
-        dialogRef={confirmDialogRef}
-        restoreFocusRef={closeButtonRef}
-        cardName={confirmState?.event?.card?.name}
-        minPaymentDue={confirmState?.minPaymentDue}
-        preview={confirmState?.preview}
-        busy={confirmBusy}
-        onCancel={() => setConfirmState(null)}
-        onConfirm={handleConfirmMinimum}
-      />
     </div>
   );
 }

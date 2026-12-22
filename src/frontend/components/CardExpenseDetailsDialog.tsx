@@ -157,7 +157,13 @@ export default function CardExpenseDetailsDialog({
             </p>
             {breakdown.revolving.paymentAction === 'minimum' && (
               <p className="mt-space-3 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">
-                ชำระขั้นต่ำแล้ว {formatCurrency(breakdown.revolving.minPaymentDue)} ฿
+                {/* PP-8: ขั้นต่ำแบบรายวันแสดง paymentAmount ที่เก็บไว้ · ขั้นต่ำเดิมคง minPaymentDue */}
+                ชำระขั้นต่ำแล้ว {formatCurrency(typeof breakdown.revolving.paymentAmount === 'number' ? breakdown.revolving.paymentAmount : breakdown.revolving.minPaymentDue)} ฿
+              </p>
+            )}
+            {breakdown.revolving.paymentAction === 'partial' && (
+              <p className="mt-space-3 font-[family-name:var(--font-numeric)] text-sm tabular-nums text-secondary">
+                ชำระบางส่วนแล้ว {formatCurrency(breakdown.revolving.paymentAmount ?? breakdown.revolving.amountDue)} ฿
               </p>
             )}
           </section>

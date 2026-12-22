@@ -113,6 +113,23 @@ jest.mock('../../src/frontend/components/LoanRateRevisionDialog', () => ({
     </div>
   ) : null)
 }));
+jest.mock('../../src/frontend/components/LoanPaymentOverrideDialog', () => ({
+  __esModule: true,
+  default: ({ open, plan, cardName, cardType, onSaved, onClose }: {
+    open: boolean;
+    plan?: { id: string } | null;
+    cardName?: string;
+    cardType?: string;
+    onSaved?: (result: { plan: unknown; cleared: boolean; payment: number | null }) => void;
+    onClose?: () => void;
+  }) => (open ? (
+    <div data-testid="override-dialog" data-plan-id={plan?.id ?? ''} data-card-name={cardName ?? ''} data-card-type={cardType ?? ''}>
+      <button type="button" onClick={() => onSaved?.({ plan: { id: plan?.id }, cleared: false, payment: 8000 })}>save-override</button>
+      <button type="button" onClick={() => onSaved?.({ plan: { id: plan?.id }, cleared: true, payment: null })}>clear-override</button>
+      <button type="button" onClick={onClose}>close-override</button>
+    </div>
+  ) : null)
+}));
 jest.mock('../../src/shared/utils/frontend/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../../src/shared/utils/frontend/apiUtils', () => ({
   creditCardAPI: {
@@ -346,6 +363,66 @@ test('D7: closing the rate dialog without saving neither toasts nor refetches', 
   expect(screen.queryByTestId('rate-revision-dialog')).toBeNull();
   expect(showToast).not.toHaveBeenCalled();
   expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBe(plansCallsBefore);
+});
+
+// Task B (S-1): the ค่างวดที่กำหนดเอง round trip — the detail trigger opens LoanPaymentOverrideDialog for the plan
+// with its card name/type; save or clear closes it, toasts, refetches silently and returns focus to the trigger.
+test('custom installment: the trigger opens the dialog with cardType; save closes, toasts, refetches and returns focus', async () => {
+  mockQuery = { card: 'cc_loan_1' };
+  jest.mocked(creditCardAPI.getPlans).mockResolvedValue({ plans: [loanPlanBefore] } as never);
+  await renderWith([detailLoanCard]);
+
+  const block = await screen.findByTestId('loan-override-block');
+  fireEvent.click(within(block).getByRole('button', { name: 'ตั้งค่างวดเอง' }));
+  const dialog = screen.getByTestId('override-dialog');
+  expect(dialog).toHaveAttribute('data-plan-id', 'ip_loan_1');
+  expect(dialog).toHaveAttribute('data-card-name', 'บ้าน');
+  expect(dialog).toHaveAttribute('data-card-type', 'home_loan');
+
+  const plansCallsBefore = jest.mocked(creditCardAPI.getPlans).mock.calls.length;
+  const cardsCallsBefore = jest.mocked(creditCardAPI.getCards).mock.calls.length;
+  // Hold the refetch open so the in-flight state is observable: a silent reload keeps the detail on screen.
+  let resolvePlans: (value: unknown) => void = () => {};
+  jest.mocked(creditCardAPI.getPlans).mockImplementationOnce(() => new Promise(resolve => { resolvePlans = resolve; }) as never);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'save-override' })); });
+
+  expect(screen.queryByTestId('override-dialog')).toBeNull();
+  expect(showToast).toHaveBeenCalledTimes(1);
+  expect(showToast).toHaveBeenCalledWith('บันทึกค่างวดแล้ว · 8,000.00 ฿ ต่องวด');
+  expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBeGreaterThan(plansCallsBefore);
+  expect(jest.mocked(creditCardAPI.getCards).mock.calls.length).toBeGreaterThan(cardsCallsBefore);
+  // S-1 silent reload: while the refetch is pending the same override block stays mounted and no loading
+  // status replaces the detail
+  expect(screen.getByTestId('loan-override-block')).toBe(block);
+  expect(screen.queryByRole('status')).toBeNull();
+  await act(async () => { resolvePlans({ plans: [loanPlanBefore] }); });
+  expect(screen.getByTestId('loan-override-block')).toBe(block);
+  await waitFor(() => expect(document.activeElement).toHaveAttribute('data-loan-override-trigger'));
+});
+
+test('custom installment: clearing toasts the calculated-payment message; closing without saving does nothing', async () => {
+  mockQuery = { card: 'cc_loan_1' };
+  jest.mocked(creditCardAPI.getPlans).mockResolvedValue({ plans: [loanPlanBefore] } as never);
+  await renderWith([detailLoanCard]);
+  const block = await screen.findByTestId('loan-override-block');
+
+  const plansCallsBefore = jest.mocked(creditCardAPI.getPlans).mock.calls.length;
+  const cardsCallsBefore = jest.mocked(creditCardAPI.getCards).mock.calls.length;
+  fireEvent.click(within(block).getByRole('button', { name: 'ตั้งค่างวดเอง' }));
+  fireEvent.click(screen.getByRole('button', { name: 'close-override' }));
+  expect(screen.queryByTestId('override-dialog')).toBeNull();
+  expect(showToast).not.toHaveBeenCalled();
+  expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBe(plansCallsBefore);
+  expect(jest.mocked(creditCardAPI.getCards).mock.calls.length).toBe(cardsCallsBefore);
+
+  fireEvent.click(within(block).getByRole('button', { name: 'ตั้งค่างวดเอง' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'clear-override' })); });
+  expect(screen.queryByTestId('override-dialog')).toBeNull();
+  expect(showToast).toHaveBeenCalledWith('กลับไปใช้ค่างวดที่ระบบคำนวณแล้ว');
+  expect(jest.mocked(creditCardAPI.getPlans).mock.calls.length).toBeGreaterThan(plansCallsBefore);
+  expect(jest.mocked(creditCardAPI.getCards).mock.calls.length).toBeGreaterThan(cardsCallsBefore);
+  expect(screen.getByTestId('loan-override-block')).toBe(block);
+  await waitFor(() => expect(document.activeElement).toHaveAttribute('data-loan-override-trigger'));
 });
 
 test('AC-LFS-07: editing a loan opens LoanForm with its live installment schedule', async () => {

@@ -45,7 +45,6 @@ interface DashboardCalendarSectionProps {
   pendingKeys: string[];
   onToggleInstallment: CalendarAction;
   onRevolvingFull: CalendarAction;
-  onRevolvingMinimum: CalendarAction;
   onRevolvingCancel: CalendarAction;
 }
 
@@ -61,7 +60,6 @@ export default function DashboardCalendarSection({
   pendingKeys,
   onToggleInstallment,
   onRevolvingFull,
-  onRevolvingMinimum,
   onRevolvingCancel
 }: DashboardCalendarSectionProps) {
   // พับเป็นค่าเริ่มต้นที่ base tier เท่านั้น — ที่ lg CollapsibleHeading บังคับขยายเสมอด้วย CSS
@@ -116,7 +114,7 @@ export default function DashboardCalendarSection({
         )}
 
         {!loading && !error && calendarData && (
-          <div className="overflow-x-auto pt-space-4 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-accent [&_button:focus-visible]:outline-offset-2">
+          <div className="overflow-x-auto pt-space-4 max-md:px-space-3 md:-mx-space-1 md:px-space-1 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-accent [&_button:focus-visible]:outline-offset-2">
             <ExpenseCalendar
               monthKey={monthKey}
               onNavigateMonth={onNavigateMonth}
@@ -128,7 +126,6 @@ export default function DashboardCalendarSection({
               pendingKeys={pendingKeys}
               onToggleInstallment={onToggleInstallment}
               onRevolvingFull={onRevolvingFull}
-              onRevolvingMinimum={onRevolvingMinimum}
               onRevolvingCancel={onRevolvingCancel}
               showDayDetail={false}
             />

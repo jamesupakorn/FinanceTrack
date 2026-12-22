@@ -1,7 +1,7 @@
 /**
  * BackToCloseShell.test.tsx — D5 (I5a): useBackToClose wired into Layout's "เพิ่มเติม" sheet
- * (+ sequencing site S-1), ChangePasswordModal, ExpenseCalendarModal (main dialog + the nested
- * RevolvingConfirmDialog), and SalaryModal (spec-salary-row-and-back-close.md §I5 table rows 1-5).
+ * (+ sequencing site S-1), ChangePasswordModal, ExpenseCalendarModal (main dialog; the nested
+ * RevolvingConfirmDialog was removed by OQ-PP-4), and SalaryModal (spec-salary-row-and-back-close.md §I5 table rows 1-5).
  * Covers AC-SBC-50, 51, 52, 53, 55, 56, 57.
  *
  * Harness contract (binding, same as overlayHistory.test.ts / WorkspaceShellBackGuard.test.tsx):
@@ -15,8 +15,7 @@
  * no agent here has a real browser or device. Not exercised, not claimed done.
  */
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import Layout from '../../src/frontend/components/Layout';
 import ChangePasswordModal from '../../src/frontend/components/ChangePasswordModal';
@@ -273,32 +272,24 @@ describe('ExpenseCalendarModal main dialog (table row 3)', () => {
   });
 });
 
-describe('ExpenseCalendarModal + nested RevolvingConfirmDialog (table row 4, AC-SBC-52 pair)', () => {
-  it('AC-SBC-50/52: Back closes one layer at a time, top (confirm) first', async () => {
+// OQ-PP-4 (revolving partial payment): the quick minimum and its nested RevolvingConfirmDialog were removed —
+// a revolving event now links to the card page for minimum/partial, so there is no second overlay layer here.
+describe('ExpenseCalendarModal revolving event without a nested confirm layer (table row 4, OQ-PP-4)', () => {
+  it('AC-SBC-50: the revolving event offers a card-page link instead of a confirm dialog; one Back closes the calendar', async () => {
     const cardId = 'cc_ffffffffffff';
     mockLoadOk({
       expenseRows: { ccr_ffffffffffff: { name: 'ยอดใช้จ่ายบัตร F', actual: 8000, account: '', paid: false, dueDay: 10 } },
       cards: [{ id: cardId, name: 'บัตร F', color: '#333333' }]
     });
-    mockedCreditCardAPI.getRevolving.mockResolvedValue({
-      cycles: [{ month: SELECTED_MONTH, minPaymentDue: 800, minimumPreview: { remaining: 7200, interest: 100, closingBalance: 7300 } }]
-    });
     const onClose = jest.fn();
     const t = harness();
-    const user = userEvent.setup({ delay: null, advanceTimers: jest.advanceTimersByTime });
     render(<ExpenseCalendarHarness onCloseSpy={onClose} />);
     await screen.findByRole('grid');
 
-    await user.click(await screen.findByRole('button', { name: 'จ่ายขั้นต่ำ' }));
-    await screen.findByRole('alertdialog');
+    expect(await screen.findByRole('link', { name: 'ขั้นต่ำ / บางส่วน — บันทึกที่หน้าบัตร' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'จ่ายขั้นต่ำ' })).not.toBeInTheDocument();
+    expect(mockedCreditCardAPI.getRevolving).not.toHaveBeenCalled();
 
-    // Back 1: closes the top layer (the confirm dialog) only — main calendar stays open
-    expect(t.pressBack()).toBe(1);
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
-
-    // Back 2: closes the main calendar
     expect(t.pressBack()).toBe(1);
     expect(onClose).toHaveBeenCalledWith({ changed: false });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

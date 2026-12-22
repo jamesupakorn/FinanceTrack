@@ -117,16 +117,16 @@ describe('detail page (?card=c1)', () => {
 
   test('edit path: row menu -> sheet titled "แก้ไขรายจ่าย" -> save sends the update, toasts and returns focus to the row trigger', async () => {
     const user = userEvent.setup();
-    const item = { id: 'si_1', cardId: 'c1', month: '2026-10', purchaseDate: '2026-10-10', name: 'อาหาร', amount: 125 };
+    const item = { id: 'si_1', cardId: 'c1', month: '2026-11', purchaseDate: '2026-10-30', name: 'อาหาร', amount: 125 };
     jest.mocked(creditCardAPI.listSpendItems).mockResolvedValue({ items: [item], totals: { c1: 125 } } as never);
     jest.mocked(creditCardAPI.updateSpendItem).mockResolvedValue({ item: { ...item, name: 'อาหารเย็น' } } as never);
-    // AC-1.1/AC-1.2: freeze to a November 2026 date so the offset-1 fixture card's payable cycle
-    // (statementDay 25 / dueDay 10) shows 2026-10, matching the item's month — otherwise this test's
+    // AC-1.1/AC-1.2: freeze to a November 2026 date so the detail opens on the calendar-month cycle 2026-11
+    // (CM-7, every card incl. this offset-1 25/10 card), matching the item's month — otherwise this test's
     // coverage silently depends on today's real-world date (TD-L09 FR-1).
     jest.useFakeTimers({ now: new Date('2026-11-05T09:00:00'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask'] });
     render(<CreditCardsPage />);
     await screen.findByText('อาหาร');
-    await waitFor(() => expect(document.querySelector('[data-month="2026-10"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-month="2026-11"]')).not.toBeNull());
     const trigger = screen.getByRole('button', { name: 'ตัวเลือกของรายการ อาหาร' });
     await user.click(trigger);
     await user.click(screen.getByRole('menuitem', { name: 'แก้ไขรายการ' }));
@@ -136,7 +136,7 @@ describe('detail page (?card=c1)', () => {
     await user.click(screen.getByRole('button', { name: 'บันทึกรายการ' }));
     await waitFor(() => expect(creditCardAPI.updateSpendItem).toHaveBeenCalledWith({ id: 'si_1', name: 'อาหารเย็น', amount: '125' }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(showToast).toHaveBeenCalledWith('บันทึกรายการแล้ว · รอบบิล ต.ค. 2569');
+    expect(showToast).toHaveBeenCalledWith('บันทึกรายการแล้ว · รอบบิล พ.ย. 2569');
     expect(screen.queryByText(/เพิ่มรายการ .* เข้ารอบบิล/)).toBeNull();
     expect(screen.getByRole('button', { name: 'ตัวเลือกของรายการ อาหาร' })).toHaveFocus();
   });
@@ -145,8 +145,8 @@ describe('detail page (?card=c1)', () => {
     const user = userEvent.setup();
     jest.useFakeTimers({ now: new Date('2026-11-05T09:00:00'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask'] });
     render(<CreditCardsPage />);
-    // statement 25 / due 10 is an offset-1 card: the detail opens on the payable cycle 2026-10
-    await waitFor(() => expect(document.querySelector('[data-month="2026-10"]')).not.toBeNull());
+    // statement 25 / due 10 is an offset-1 card: the detail still opens on the calendar-month cycle 2026-11 (CM-7)
+    await waitFor(() => expect(document.querySelector('[data-month="2026-11"]')).not.toBeNull());
     await user.click(await screen.findByRole('button', { name: 'เพิ่มรายจ่าย' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /รายจ่ายธรรมดา/ }));
     expect(screen.getByLabelText('วันที่ซื้อ')).toHaveValue('2026-11-05');

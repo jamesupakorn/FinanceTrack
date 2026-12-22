@@ -28,6 +28,7 @@ import {
   buildRevolvingCycles,
   summariseRevolving
 } from '../../../src/shared/utils/creditCardUtils';
+import { openCycleForToday } from '../../helpers/revolvingOpenCycle';
 import type { Db, Document } from 'mongodb';
 import type { NextApiHandler } from 'next';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
@@ -585,12 +586,13 @@ describe('/api/credit-cards/revolving (Mongo mode, real DB)', () => {
     await seedCreditDoc(USER_A, { cards: [makeCard({ id: 'cc_a' })] });
     const { req, res } = makeReqRes({
       method: 'PATCH',
-      body: { cardId: 'cc_a', month: '2099-01', paymentAction: 'partial' }
+      body: { cardId: 'cc_a', month: '2099-01', paymentAction: 'bogus' }
     });
     await handler(req, res);
 
     expect(res._getStatusCode()).toBe(400);
-    expect(JSON.parse(res._getData())).toEqual({ error: 'paymentAction ต้องเป็น full, minimum หรือ null' });
+    // PP-1: 'partial' is now a valid action, so an unknown string is used instead (F-1 message update)
+    expect(JSON.parse(res._getData())).toEqual({ error: 'paymentAction ต้องเป็น full, minimum, partial หรือ null' });
   });
 
   it('19. PATCH with a nonexistent cardId returns 404', async () => {
@@ -606,9 +608,10 @@ describe('/api/credit-cards/revolving (Mongo mode, real DB)', () => {
 
   it('20. PATCH create-on-patch does not store derived newSpend', async () => {
     await seedCreditDoc(USER_A, { cards: [makeCard({ id: 'cc_a' })] });
+    // PP-4: minimum on a month with nothing due is now 400 nothing_due, so create-on-patch is proven with 'full'
     const { req, res } = makeReqRes({
       method: 'PATCH',
-      body: { cardId: 'cc_a', month: '2099-01', paymentAction: 'minimum' }
+      body: { cardId: 'cc_a', month: '2099-01', paymentAction: 'full' }
     });
     await handler(req, res);
 
@@ -617,20 +620,23 @@ describe('/api/credit-cards/revolving (Mongo mode, real DB)', () => {
     expect(doc.cycles).toHaveLength(1);
     const stored = doc.cycles[0];
     expect(stored.newSpend).toBeUndefined();
-    expect(stored.paymentAction).toBe('minimum');
+    expect(stored.paymentAction).toBe('full');
+    expect(stored.interestMethod).toBe('daily');
     expect(typeof stored.paidAt).toBe('string');
     expect(stored.paidAt).not.toBeNull();
     expect(stored.paidSource).toBe('credit_card');
   });
 
   it('21. PATCH toggles an existing month\'s paymentAction from null to minimum', async () => {
+    // PP-4: minimum needs a payment date inside (S_M, min(S_{M+1}, today)] — use the cycle open today
+    const open = openCycleForToday();
     await seedCreditDoc(USER_A, {
-      cards: [makeCard({ id: 'cc_a' })],
-      cycles: [{ cardId: 'cc_a', month: '2099-01', newSpend: 1000, paymentAction: null, paidAt: null, paidSource: null }]
+      cards: [makeCard({ id: 'cc_a', statementDay: open.statementDay, dueDay: open.dueDay })],
+      cycles: [{ cardId: 'cc_a', month: open.month, newSpend: 1000, paymentAction: null, paidAt: null, paidSource: null }]
     });
     const { req, res } = makeReqRes({
       method: 'PATCH',
-      body: { cardId: 'cc_a', month: '2099-01', paymentAction: 'minimum' }
+      body: { cardId: 'cc_a', month: open.month, paymentAction: 'minimum', paymentDate: open.today }
     });
     await handler(req, res);
 
@@ -882,12 +888,13 @@ describe('/api/credit-cards/revolving cashback PATCH (Mongo mode, real DB)', () 
       cycles: [{ cardId: 'cc_a', month: '2099-01', newSpend: 1000, cashbackAmount: 100, paymentAction: null, paidAt: null, paidSource: null }]
     });
 
-    const res = await patch({ cardId: 'cc_a', month: '2099-01', paymentAction: 'minimum' });
+    // PP-4: a 2099 minimum has no valid payment date yet; the merge property is the same with 'full'
+    const res = await patch({ cardId: 'cc_a', month: '2099-01', paymentAction: 'full' });
 
     expect(res._getStatusCode()).toBe(200);
     const stored = (await readDoc()).cycles[0];
     expect(stored.cashbackAmount).toBe(100);
-    expect(stored.paymentAction).toBe('minimum');
+    expect(stored.paymentAction).toBe('full');
     expect(stored.paidSource).toBe('credit_card');
   });
 
@@ -1021,10 +1028,10 @@ describe('/api/credit-cards/revolving cashback PATCH (Mongo mode, real DB)', () 
     });
     const seed = await readDoc();
 
-    const res = await patch({ cardId: 'cc_a', month: '2099-01', paymentAction: 'partial', cashbackAmount: 50 });
+    const res = await patch({ cardId: 'cc_a', month: '2099-01', paymentAction: 'bogus', cashbackAmount: 50 });
 
     expect(res._getStatusCode()).toBe(400);
-    expect(JSON.parse(res._getData())).toEqual({ error: 'paymentAction ต้องเป็น full, minimum หรือ null' });
+    expect(JSON.parse(res._getData())).toEqual({ error: 'paymentAction ต้องเป็น full, minimum, partial หรือ null' });
     expect(await readDoc()).toEqual(seed);
   });
 

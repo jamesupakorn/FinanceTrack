@@ -2,7 +2,8 @@
  * คอมโพเนนต์: LoanRateRevisionDialog — ปรับอัตราดอกเบี้ยสินเชื่อตั้งแต่งวดที่เลือก (UX_SPEC loan-installments §7, J-4)
  *
  * preview เป็นแค่คำแนะนำ — server คำนวณใหม่เองทั้งหมด (CLAUDE.md money rule) แต่ใช้โค้ดชุดเดียวกับ server:
- * k มาจาก findRevisionInstallmentNo และตัวเลขมาจาก reviseEffectiveScheduleTail (N-4, AC-LN-25)
+ * k มาจาก findRevisionInstallmentNo และตัวเลขมาจาก reviseLoanRateWithOverride (N-4, AC-LN-25) ซึ่ง reconcile
+ * งวดที่ยังไม่ชำระจากยอด replay แล้วตั้งราคาส่วนท้ายจาก B(k) เหมือน route ทุกประการ (P-1 R-4: preview == save)
  *
  * bottom sheet ต่ำกว่า 768px / กลางจอ max-w-md ตั้งแต่ 768px (`md:` ตัวเดียว) — ปุ่มยืนยันอยู่ footer ล่างสุดเสมอ
  */
@@ -10,9 +11,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   findRevisionInstallmentNo,
-  isRevisableSchedule,
-  reviseEffectiveScheduleTail
+  isRevisableSchedule
 } from '../../shared/utils/creditCardAmortization';
+import { resolveLoanPaymentOverride, reviseLoanRateWithOverride } from '../../shared/utils/loanPaymentOverride';
+import type { PlanLike } from '../../shared/utils/creditCardRevolving';
 import { getCurrentMonthKey, round2, toAmount } from '../../shared/utils/creditCardUtils';
 import { formatMonthKeyTH } from '../../shared/utils/dateUtils';
 import { creditCardAPI } from '../../shared/utils/frontend/apiUtils';
@@ -63,8 +65,13 @@ export type LoanRateRevisionPreview =
     newPayment: number;
     delta: number;
     totalInterest: number;
+    /** มีเฉพาะเมื่อใช้ค่างวดกำหนดเอง X (BR-CC-044) — ไม่มี X ผลลัพธ์เหมือนเดิมทุก key */
+    overrideApplied?: true;
+    closesEarly?: boolean;
+    finalMonth?: string;
+    finalPayment?: number;
   }
-  | { ok: false; reason?: 'malformed_schedule' };
+  | { ok: false; reason?: 'malformed_schedule' | 'override_below_interest'; override?: number };
 
 export interface LoanRateRevisionSaved {
   plan: unknown;
@@ -81,6 +88,8 @@ interface LoanRateRevisionDialogProps {
   onClose: () => void;
   /** เรียกหลัง server บันทึกสำเร็จ — plan คือผลจาก server (summarisePlan) ไม่ใช่ค่า preview */
   onSaved: (result: LoanRateRevisionSaved) => void;
+  /** ประเภทบัตร — ใช้อนุมานค่างวดกำหนดเองของแผนเก่าให้ตรงกับ server (BR-CC-044) */
+  cardType?: unknown;
 }
 
 // ตารางที่เก็บไว้ไม่เป็นตัวเลขครบ — ใช้ทั้งใน preview (ก่อนส่ง) และเมื่อ route ตอบ 'plan schedule is malformed'
@@ -96,8 +105,17 @@ const SERVER_ERROR_TEXT: Record<string, string> = {
   'annualRate is unchanged': 'อัตราใหม่ต้องต่างจากอัตราปัจจุบัน',
   'annualRate must be between 0 and 100': 'อัตราดอกเบี้ยต้องอยู่ระหว่าง 0–100%',
   'plan has no remaining balance': 'สินเชื่อนี้ไม่มีเงินต้นคงเหลือให้ปรับอัตราแล้ว',
-  'plan schedule is malformed': MALFORMED_SCHEDULE_TEXT
+  'plan schedule is malformed': MALFORMED_SCHEDULE_TEXT,
+  'payment override below interest': 'ค่างวดที่กำหนดเองไม่พอจ่ายดอกเบี้ยตามอัตราใหม่ — เปลี่ยนค่างวดก่อน'
 };
+
+/** ค่างวดกำหนดเองไม่พอจ่ายดอกเบี้ยของงวดแรกที่ปรับ (409 'payment override below interest') */
+function overrideBelowInterestText(override: number | undefined): string {
+  return `ค่างวดที่กำหนดเอง ${formatCurrency(override ?? 0)} บาท ไม่พอจ่ายดอกเบี้ยตามอัตราใหม่ — เปลี่ยนค่างวดก่อน`;
+}
+
+// งวดสุดท้ายที่ใหญ่กว่าค่างวดเกินเกณฑ์นี้แสดงคำเตือน — เกณฑ์เดียวกับฟอร์มแผนผ่อน (InstallmentPlanForm)
+const FINAL_ROW_WARNING_RATIO = 1.5;
 
 // งวดที่ปรับอัตราครบจำนวนครั้งสูงสุดแล้ว — route ส่งข้อความพร้อมจำนวนครั้งต่อท้าย เช่น "rate revision limit reached (120)"
 const RATE_REVISION_LIMIT_PREFIX = 'rate revision limit reached';
@@ -127,11 +145,13 @@ function toNumericRows(rows: readonly LoanRateRevisionRow[]) {
 /**
  * ตัวเลข preview ของการปรับอัตรา — ใช้ helper ชุดเดียวกับ route ทั้ง k และตาราง (N-4)
  * delta เทียบกับค่างวดปัจจุบัน (nextUnpaid.payment)
+ * override = ค่างวดกำหนดเอง X ที่ resolve แล้ว (BR-CC-044): null/ไม่ส่ง → ผลเหมือนเดิมทุก byte
  */
 export function computeLoanRateRevisionPreview(
-  plan: Pick<LoanRateRevisionPlan, 'totalPrice' | 'schedule' | 'nextUnpaid'>,
+  plan: Pick<LoanRateRevisionPlan, 'totalPrice' | 'schedule' | 'nextUnpaid'> & Partial<LoanRateRevisionPlan>,
   effectiveMonth: string,
-  annualRate: number
+  annualRate: number,
+  override: number | null = null
 ): LoanRateRevisionPreview {
   // guard ต้องตรวจแถวดิบก่อน toNumericRows — ไม่งั้น '7500.00' จะถูกแปลงเป็น 7500 และซ่อนกรณีที่ server ตอบ 409 (R-TDC-5)
   const rawRows = Array.isArray(plan.schedule) ? plan.schedule : [];
@@ -140,20 +160,42 @@ export function computeLoanRateRevisionPreview(
   const k = findRevisionInstallmentNo(rows, effectiveMonth);
   if (k === null || !Number.isFinite(annualRate)) return { ok: false };
   // route ปัด round2 ก่อนคำนวณ (newRate) — ปัดเหมือนกันเพื่อให้ preview ตรงกับค่าที่บันทึก
-  const revised = reviseEffectiveScheduleTail(
-    { totalPrice: plan.totalPrice, schedule: rows },
-    { fromInstallmentNo: k, annualRate: round2(annualRate) }
+  // ตัวเดียวกับ route: level ก่อน แล้วใช้ X ซ้ำเมื่อมี — previousRate คำนวณแบบเดียวกับ route
+  const revised = reviseLoanRateWithOverride(
+    { ...plan, totalPrice: plan.totalPrice, schedule: rows },
+    {
+      fromInstallmentNo: k,
+      effectiveMonth,
+      previousRate: round2(toNumber(plan.annualRate ?? NaN)),
+      newRate: round2(annualRate)
+    },
+    override
   );
-  if (!revised.ok) return { ok: false };
+  if (!revised.ok) {
+    return revised.reason === 'override_below_interest'
+      ? { ok: false, reason: 'override_below_interest', override: override ?? undefined }
+      : { ok: false };
+  }
   const currentPayment = toNumber(plan.nextUnpaid?.payment ?? NaN);
-  return {
-    ok: true,
+  const lastInstallmentNo = revised.schedule.length;
+  const base = {
+    ok: true as const,
     fromInstallmentNo: k,
-    lastInstallmentNo: rows.length,
-    tailCount: rows.length - k + 1,
+    lastInstallmentNo,
+    tailCount: lastInstallmentNo - k + 1,
     newPayment: revised.monthlyPayment,
     delta: Number.isFinite(currentPayment) ? round2(revised.monthlyPayment - currentPayment) : 0,
     totalInterest: revised.totalInterest
+  };
+  // k = งวดสุดท้าย: server ไม่ใช้ X (งวดนั้นคือยอดปิด) จึงแสดงแบบเดิม
+  if (override === null || k >= rows.length) return base;
+  const finalRow = revised.schedule[lastInstallmentNo - 1];
+  return {
+    ...base,
+    overrideApplied: true,
+    closesEarly: lastInstallmentNo < rows.length,
+    finalMonth: finalRow.dueMonth,
+    finalPayment: finalRow.payment
   };
 }
 
@@ -188,7 +230,8 @@ export default function LoanRateRevisionDialog({
   cardName,
   currentMonthKey,
   onClose,
-  onSaved
+  onSaved,
+  cardType
 }: LoanRateRevisionDialogProps) {
   const [effectiveMonth, setEffectiveMonth] = useState('');
   const [rateInput, setRateInput] = useState('');
@@ -203,6 +246,11 @@ export default function LoanRateRevisionDialog({
   onCloseRef.current = onClose;
 
   const options = useMemo(() => eligibleRows(plan), [plan]);
+  // อนุมาน X ครั้งเดียวต่อแผน/ประเภทบัตร (O(rows²)) — ไม่คำนวณซ้ำทุกครั้งที่พิมพ์อัตรา
+  const override = useMemo(
+    () => (plan ? resolveLoanPaymentOverride(plan as unknown as PlanLike, cardType)?.amount ?? null : null),
+    [plan, cardType]
+  );
   const currentRate = toNumber(plan?.annualRate ?? NaN);
 
   useEffect(() => {
@@ -262,8 +310,8 @@ export default function LoanRateRevisionDialog({
   const rate = toAmount(rateInput);
   const rateValid = rateInput.trim() !== '' && rateError === null;
   const preview = useMemo(
-    () => (plan && effectiveMonth && rateValid ? computeLoanRateRevisionPreview(plan, effectiveMonth, rate) : null),
-    [plan, effectiveMonth, rateValid, rate]
+    () => (plan && effectiveMonth && rateValid ? computeLoanRateRevisionPreview(plan, effectiveMonth, rate, override) : null),
+    [plan, effectiveMonth, rateValid, rate, override]
   );
 
   // row 20 (spec §I5): onBack = onClose (the literal prop, not the local `close` wrapper), blocked = busy
@@ -386,13 +434,32 @@ export default function LoanRateRevisionDialog({
                 </dd>
                 <dt className="text-secondary">งวดที่ปรับ</dt>
                 <dd className="m-0 text-primary">
-                  {`${preview.fromInstallmentNo}–${preview.lastInstallmentNo} (${preview.tailCount} งวด, จำนวนงวดเท่าเดิม)`}
+                  {preview.closesEarly
+                    ? `${preview.fromInstallmentNo}–${preview.lastInstallmentNo} (${preview.tailCount} งวด, ปิดเร็วขึ้น)`
+                    : `${preview.fromInstallmentNo}–${preview.lastInstallmentNo} (${preview.tailCount} งวด, จำนวนงวดเท่าเดิม)`}
                 </dd>
+                {preview.overrideApplied && preview.finalMonth !== undefined && preview.finalPayment !== undefined && (() => {
+                  const finalWarning = preview.finalPayment > preview.newPayment * FINAL_ROW_WARNING_RATIO;
+                  return (
+                    <>
+                      <dt className="text-secondary">งวดสุดท้าย</dt>
+                      <dd
+                        className={`m-0 flex items-center gap-space-1 font-[family-name:var(--font-numeric)] tabular-nums ${finalWarning ? 'text-warn' : 'text-primary'}`}
+                        data-testid="loan-rate-preview-final"
+                      >
+                        {finalWarning && <Icons.AlertTriangle size={14} />}
+                        {`${formatMonthKeyTH(preview.finalMonth)} · ${formatCurrency(preview.finalPayment)} ฿`}
+                      </dd>
+                    </>
+                  );
+                })()}
                 <dt className="text-secondary">ดอกเบี้ยรวมใหม่</dt>
                 <dd className="m-0 font-[family-name:var(--font-numeric)] tabular-nums text-primary">{`${formatCurrency(preview.totalInterest)} ฿`}</dd>
               </dl>
             ) : preview?.reason === 'malformed_schedule' ? (
               <p className="m-0 text-sm text-neg">{MALFORMED_SCHEDULE_TEXT}</p>
+            ) : preview?.reason === 'override_below_interest' ? (
+              <p className="m-0 text-sm text-neg">{overrideBelowInterestText(preview.override)}</p>
             ) : (
               <p className="m-0 text-sm text-secondary">กรอกอัตราใหม่เพื่อดูค่างวดที่คำนวณใหม่</p>
             )}

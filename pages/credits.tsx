@@ -28,6 +28,7 @@ import InstallmentPlanForm, {
 } from '../src/frontend/components/InstallmentPlanForm';
 import { BackdatedPaidFailureDialog } from '../src/frontend/components/BackdatedInstallmentsDialog';
 import LoanRateRevisionDialog, { type LoanRateRevisionSaved } from '../src/frontend/components/LoanRateRevisionDialog';
+import LoanPaymentOverrideDialog, { type LoanPaymentOverrideSaved } from '../src/frontend/components/LoanPaymentOverrideDialog';
 import LoanInstallmentActionDialog, {
   type LoanInstallmentAction,
   type LoanInstallmentActionRow
@@ -41,7 +42,7 @@ import { showToast } from '../src/shared/utils/frontend/toast';
 import { getLoanActionErrorMessage } from '../src/shared/utils/frontend/loanActionErrors';
 import { formatCurrency } from '../src/shared/utils/frontend/numberUtils';
 import { formatMonthKeyTH } from '../src/shared/utils/dateUtils';
-import { addMonths, buildSchedule, getCardDueMonth, getCurrentMonthKey, isLoanCardType, PLAN_STATUS, type CardType } from '../src/shared/utils/creditCardUtils';
+import { addMonths, buildSchedule, getCurrentMonthKey, isLoanCardType, PLAN_STATUS, type CardType } from '../src/shared/utils/creditCardUtils';
 import { getTabbableElements } from '../src/shared/utils/frontend/focusTrap';
 import { useBackToClose } from '../src/shared/utils/frontend/useBackToClose';
 import AddCardExpenseSheet, {
@@ -50,7 +51,6 @@ import AddCardExpenseSheet, {
   type SpendDialogCard
 } from '../src/frontend/components/AddCardExpenseSheet';
 import type { CreditSpendItem } from '../src/shared/utils/frontend/apiUtils';
-import type { CurrentCycle } from '../src/shared/utils/frontend/useRevolvingCycle';
 
 const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
 
@@ -258,6 +258,7 @@ export default function CreditCardsPage() {
   const [lockedCardId, setLockedCardId] = useState<string | null>(null);
   const [rateRevisionOpen, setRateRevisionOpen] = useState(false);
   const [revisingPlan, setRevisingPlan] = useState<CreditPlanRecord | null>(null);
+  const [overridePlan, setOverridePlan] = useState<CreditPlanRecord | null>(null);
   const [loanAction, setLoanAction] = useState<LoanActionState | null>(null);
   // P0-1: ระหว่างตั้งค่าสินเชื่อ ขั้น 2 → ย้อนไปแก้ข้อมูลบัตร (ขั้น 1) แล้วกลับมาขั้น 2 ของบัตรเดิม
   const [planStepBackCardId, setPlanStepBackCardId] = useState<string | null>(null);
@@ -659,6 +660,26 @@ export default function CreditCardsPage() {
     document.querySelector<HTMLElement>('[data-loan-rate-revise-trigger]')?.focus();
   };
 
+  // ------------------------------------------------------- loan custom installment (BR-CC-044)
+
+  const handleOpenPaymentOverride = (plan: CreditPlanRecord) => {
+    setOverridePlan(plan);
+  };
+
+  const handleClosePaymentOverride = () => {
+    setOverridePlan(null);
+  };
+
+  /** ตารางใหม่มาจาก server เท่านั้น — refetch แล้วคืน focus ให้ปุ่มเปิด (เหมือน handleRateRevised) */
+  const handlePaymentOverrideSaved = async ({ cleared, payment }: LoanPaymentOverrideSaved): Promise<void> => {
+    handleClosePaymentOverride();
+    showToast(cleared || payment === null
+      ? 'กลับไปใช้ค่างวดที่ระบบคำนวณแล้ว'
+      : `บันทึกค่างวดแล้ว · ${formatCurrency(payment)} ฿ ต่องวด`);
+    await loadData({ silent: true });
+    document.querySelector<HTMLElement>('[data-loan-override-trigger]')?.focus();
+  };
+
   const handleOpenLoanAction = (
     planId: string,
     installment: LoanInstallmentActionRow,
@@ -703,15 +724,9 @@ export default function CreditCardsPage() {
         // สินเชื่อที่ตั้งค่างวดสูงกว่าที่คำนวณอาจปิดก่อนครบ months (BR-CC-044) — ใช้เดือนของแถวสุดท้ายจาก server ก่อน
         const serverLastDueMonth = serverSchedule[serverSchedule.length - 1]?.dueMonth;
         const lastMonth = serverLastDueMonth || addMonths(planValues.startMonth, planValues.months - 1);
-        // ตารางรายจ่ายวางงวดไว้ในเดือนที่ครบกำหนด (spec-credit-card-due-month-placement DP-1/DP-5)
-        // ไม่พบบัตร => ข้อความเดิม (เดือนรอบบิล)
-        // GET /api/credit-cards ส่ง statementDay มาด้วย (summariseCard spread การ์ดทั้งใบ) แต่ type ในหน้านี้ไม่ได้ประกาศไว้
-        const planCard = cards.find(card => card.id === planValues.cardId) as
-          (CreditCardRecord & { statementDay?: number | string | null }) | undefined;
-        const firstTableMonth = planCard ? getCardDueMonth(planCard, planValues.startMonth) : planValues.startMonth;
-        const lastTableMonth = planCard ? getCardDueMonth(planCard, lastMonth) : lastMonth;
+        // ตารางรายจ่ายวางงวดไว้ในเดือนรอบบิล (dueMonth) ของงวดเอง ทุกบัตร (CM-1/CM-2)
         setPlanCreatedNote(
-          `เพิ่มเข้ารายจ่ายเดือน ${formatMonthKeyTH(firstTableMonth)} – ${formatMonthKeyTH(lastTableMonth)} แล้ว`
+          `เพิ่มเข้ารายจ่ายเดือน ${formatMonthKeyTH(planValues.startMonth)} – ${formatMonthKeyTH(lastMonth)} แล้ว`
         );
         if (paidNos.length === 0) {
           showToast('เพิ่มแผนผ่อนชำระแล้ว');
@@ -839,28 +854,8 @@ export default function CreditCardsPage() {
   };
 
   // ------------------------------------------------------- revolving actions
-
-  /**
-   * จ่ายขั้นต่ำต้องยืนยันก่อน เพราะมันสร้างหนี้ยกไปเดือนหน้าพร้อมดอกเบี้ย
-   * (จ่ายเต็มไม่ต้องยืนยัน เพราะย้อนกลับได้ใน 1 แตะ)
-   */
-  const handleConfirmMinimum = useCallback(({ card, cycle, onConfirm }: {
-    card?: { name?: string } | null;
-    cycle?: CurrentCycle | null;
-    onConfirm?: () => void | Promise<void>;
-  }) => {
-    // ตัวเลขทุกตัวมาจาก minimumPreview ที่ server คำนวณให้ — หน้านี้ไม่คำนวณเงินเอง
-    const preview = cycle?.minimumPreview || { remaining: 0, interest: 0, closingBalance: 0 };
-    setConfirmState({
-      title: `จ่ายขั้นต่ำ · ${card?.name || ''}`.trim(),
-      message: `จ่าย ${formatCurrency(cycle?.minPaymentDue ?? 0)} ฿ วันนี้ · ยอด ${formatCurrency(preview.remaining)} ฿ จะถูกยกไปเดือนหน้าพร้อมดอกเบี้ย ${formatCurrency(preview.interest)} ฿ (รวม ${formatCurrency(preview.closingBalance)} ฿)`,
-      confirmLabel: 'ยืนยันจ่ายขั้นต่ำ',
-      onConfirm: async () => {
-        setConfirmState(null);
-        await onConfirm?.();
-      }
-    });
-  }, []);
+  // จ่ายขั้นต่ำ/บางส่วนยืนยันผ่าน RevolvingPaymentDialog ใน CardPayNextSummary (วันที่ + พรีวิวดอกเบี้ยรายวัน, spec PP-8)
+  // หน้านี้จึงไม่ใช้ minimumPreview (วิธีรายเดือน) อีกต่อไป (AC-PP-UX-2)
 
   /** ติ๊กชำระแบบ optimistic — ล้มเหลวแล้วย้อนสถานะกลับพร้อม toast */
   const handleToggleInstallment = async (planId: string, installmentNo: number, paid: boolean, pendingKey: string): Promise<void> => {
@@ -934,11 +929,11 @@ export default function CreditCardsPage() {
             onRenamePlan={handleOpenEditPlan}
             onEditPlan={handleOpenEditPlan}
             onReviseRate={handleOpenReviseRate}
+            onEditPaymentOverride={handleOpenPaymentOverride}
             onCancelPlan={handleCancelPlan}
             onDeletePlan={handleDeletePlan}
             onToggleInstallment={handleToggleInstallment}
             onLoanAction={handleOpenLoanAction}
-            onConfirmMinimum={handleConfirmMinimum}
             onRevolvingChanged={() => loadData({ silent: true })}
           />
         ) : (
@@ -1035,8 +1030,18 @@ export default function CreditCardsPage() {
           open={rateRevisionOpen}
           plan={revisingPlan}
           cardName={cards.find(card => card.id === revisingPlan?.cardId)?.name}
+          cardType={cards.find(card => card.id === revisingPlan?.cardId)?.cardType}
           onClose={handleCloseReviseRate}
           onSaved={handleRateRevised}
+        />
+
+        <LoanPaymentOverrideDialog
+          open={Boolean(overridePlan)}
+          plan={overridePlan}
+          cardName={cards.find(card => card.id === overridePlan?.cardId)?.name}
+          cardType={cards.find(card => card.id === overridePlan?.cardId)?.cardType}
+          onClose={handleClosePaymentOverride}
+          onSaved={handlePaymentOverrideSaved}
         />
 
         <LoanInstallmentActionDialog

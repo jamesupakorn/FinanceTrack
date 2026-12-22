@@ -927,7 +927,7 @@ describe('/api/monthly_expense (Mongo mode)', () => {
 // AC-1 / AC-16 (GET derives resolvedDueDate from the STORED statementDay)
 // and AC-12 (POST never persists resolvedDueDate)
 describe('/api/monthly_expense — cross-month resolvedDueDate', () => {
-  it('AC-1/AC-16: stored statementDay EOM / dueDay 10 → 2026-10 cycle listed under its DUE month 2026-11 with resolvedDueDate 2026-11-10 (cash basis, DP-1)', async () => {
+  it('AC-1/AC-16 + CM-1: stored statementDay EOM / dueDay 10 → 2026-10 cycle listed under its CYCLE month 2026-10 with resolvedDueDate 2026-11-10', async () => {
     await seedCreditDoc(USER_A, {
       cards: [makeCard({ id: 'cc_5e5e5e5e5e5e', name: 'Shopee SPayLater', statementDay: 'EOM', dueDay: 10 })],
       cycles: [{ cardId: 'cc_5e5e5e5e5e5e', month: '2026-10', newSpend: 1500, paymentAction: null }]
@@ -938,21 +938,21 @@ describe('/api/monthly_expense — cross-month resolvedDueDate', () => {
     await handler(oct.req, oct.res);
     expect(oct.res._getStatusCode()).toBe(200);
     const octBody = JSON.parse(oct.res._getData());
-    // cash basis (DP-1): the Oct cycle is no longer listed under Oct
-    expect(octBody[key]).toBeUndefined();
+    // CM-1 (XM-1 re-instated): the Oct cycle is listed under Oct, with its real (next-month) due date
+    expect(octBody[key]).toMatchObject({ actual: 1500, dueDay: 10, cycleMonth: '2026-10', resolvedDueDate: '2026-11-10' });
 
-    // it is listed under its due month, tagged with the cycle it came from
+    // the 2026-11 table shows cycle 2026-11 (nothing stored for it here) — never the Oct cycle
     const nov = makeReqRes({ query: { month: '2026-11' } });
     await handler(nov.req, nov.res);
     const novBody = JSON.parse(nov.res._getData());
-    expect(novBody[key]).toMatchObject({ actual: 1500, dueDay: 10, cycleMonth: '2026-10', resolvedDueDate: '2026-11-10' });
+    if (novBody[key]) expect(novBody[key].cycleMonth).toBe('2026-11');
 
     // all-months GET carries the same placement
     const all = makeReqRes({});
     await handler(all.req, all.res);
     const allBody = JSON.parse(all.res._getData());
-    expect(allBody['2026-11'][key]).toMatchObject({ cycleMonth: '2026-10', resolvedDueDate: '2026-11-10' });
-    expect(allBody['2026-10']?.[key]).toBeUndefined();
+    expect(allBody['2026-10'][key]).toMatchObject({ cycleMonth: '2026-10', resolvedDueDate: '2026-11-10' });
+    if (allBody['2026-11']?.[key]) expect(allBody['2026-11'][key].cycleMonth).toBe('2026-11');
   });
 
   it('AC-16 / AC-3: stored statementDay 5 / dueDay 25 → resolvedDueDate 2026-10-25 (same month, unchanged)', async () => {
@@ -966,6 +966,7 @@ describe('/api/monthly_expense — cross-month resolvedDueDate', () => {
   });
 
   it('AC-12: POST with resolvedDueDate on a derived ccr_ row never persists it (row stripped, sync still applies)', async () => {
+    // (CM-5: month 2026-10 = cycle 2026-10 for this offset-1 card, so the sync now targets the seeded cycle)
     await seedCreditDoc(USER_A, {
       cards: [makeCard({ id: 'cc_def456def456', statementDay: 'EOM', dueDay: 10 })],
       cycles: [{ cardId: 'cc_def456def456', month: '2026-10', newSpend: 200, paymentAction: null }]
@@ -990,5 +991,158 @@ describe('/api/monthly_expense — cross-month resolvedDueDate', () => {
     const creditDoc = await db.collection('credit_cards').findOne({ userId: USER_A });
     expect(JSON.stringify(creditDoc)).not.toContain('resolvedDueDate');
     expect(creditDoc!.cards[0]).not.toHaveProperty('resolvedDueDate');
+  });
+});
+
+// spec-credit-card-cycle-month-placement (CM-1..CM-5): Krungsri T1-shaped fixture (statement 15 / due 4 → offset 1).
+// Table month M shows billing cycle M for every card; resolvedDueDate stays the real due date (M+1 here).
+describe('/api/monthly_expense — cycle-month placement (CM-AC-1..3, CM-AC-6 POST)', () => {
+  const T1 = 'cc_e11f636c2aa0';
+  const T1_KEY = buildRevolvingRowKey(T1);
+  const KRUNGSRI_ID = 'bal_98696d99542e8668';
+
+  function monthSeq(start: string, count: number): string[] {
+    const [y, m] = start.split('-').map(Number);
+    return Array.from({ length: count }, (_, i) => {
+      const total = (y * 12 + (m - 1)) + i;
+      return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
+    });
+  }
+
+  function t1Plan(id: string, itemName: string, startMonth: string, payment: number, paidNos: number[] = []) {
+    const now = new Date().toISOString();
+    return {
+      id,
+      cardId: T1,
+      itemName,
+      totalPrice: payment * 10,
+      months: 10,
+      startMonth,
+      status: 'ongoing',
+      cancelledAt: null,
+      createdAt: now,
+      updatedAt: now,
+      schedule: monthSeq(startMonth, 10).map((dueMonth, i) => ({
+        no: i + 1,
+        dueMonth,
+        payment,
+        principal: payment,
+        interest: 0,
+        paid: paidNos.includes(i + 1),
+        paidAt: paidNos.includes(i + 1) ? '2026-11-30T00:00:00.000Z' : null,
+        paidSource: paidNos.includes(i + 1) ? 'expense_table' : null
+      }))
+    };
+  }
+
+  async function seedT1({ iphonePaid = [1], hatPaid = [] as number[] } = {}) {
+    await db.collection('users').insertOne({ id: USER_A, bankAccounts: [{ id: KRUNGSRI_ID, name: 'กรุงศรี' }] });
+    await seedCreditDoc(USER_A, {
+      cards: [makeCard({ id: T1, name: 'Krungsri T1', statementDay: 15, dueDay: 4, bankAccountId: KRUNGSRI_ID, bankName: '' })],
+      plans: [
+        t1Plan('ip_5389d632ea70', 'iPhone', '2026-11', 4129.6, iphonePaid),
+        t1Plan('ip_7b1ff1688332', 'หมวก/เสื้อ/กระเป๋า', '2026-12', 647, hatPaid)
+      ]
+    });
+  }
+
+  async function getMonth(month: string) {
+    const { req, res } = makeReqRes({ query: { month } });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    return JSON.parse(res._getData());
+  }
+
+  async function scheduleOf(planId: string) {
+    const doc = await db.collection('credit_cards').findOne({ userId: USER_A });
+    return doc!.plans.find((plan: { id: string }) => plan.id === planId).schedule as { no: number; dueMonth: string; paid: boolean }[];
+  }
+
+  it('CM-AC-1: GET 2026-11 shows cycle 2026-11 (iPhone 1/10, 4,129.60, paid) due 2026-12-04', async () => {
+    await seedT1();
+    const body = await getMonth('2026-11');
+    expect(body[T1_KEY]).toMatchObject({ cycleMonth: '2026-11', actual: 4129.6, paid: true, resolvedDueDate: '2026-12-04', account: 'กรุงศรี' });
+    expect(body[T1_KEY].breakdown.installments.map((line: { name: string }) => line.name)).toEqual(['iPhone (งวด 1/10)']);
+  });
+
+  it('CM-AC-2 / CM-3: GET 2026-12 shows cycle 2026-12 (4,776.60, unpaid) due 2027-01-04, counted in the กรุงศรี account total', async () => {
+    await seedT1();
+    const body = await getMonth('2026-12');
+    expect(body[T1_KEY]).toMatchObject({ cycleMonth: '2026-12', actual: 4776.6, paid: false, resolvedDueDate: '2027-01-04', account: 'กรุงศรี' });
+    expect(body[T1_KEY].breakdown.installments.map((line: { name: string }) => line.name)).toEqual([
+      'iPhone (งวด 2/10)',
+      'หมวก/เสื้อ/กระเป๋า (งวด 1/10)'
+    ]);
+    // remaining plan debt (43,636.40) is never part of the account figure
+    expect(body.accountSummary['กรุงศรี']).toBe(4776.6);
+  });
+
+  it('CM-AC-3: GET 2027-01 is a derived-only month holding only dueMonth 2027-01 installments; all-months lists each cycle once in its own month', async () => {
+    await seedT1();
+    expect(await db.collection('monthly_expense').findOne({ userId: USER_A, month: '2027-01' })).toBeNull();
+    const body = await getMonth('2027-01');
+    expect(body[T1_KEY]).toMatchObject({ cycleMonth: '2027-01', actual: 4776.6, resolvedDueDate: '2027-02-04' });
+    expect(body[T1_KEY].breakdown.installments.map((line: { name: string }) => line.name)).toEqual([
+      'iPhone (งวด 3/10)',
+      'หมวก/เสื้อ/กระเป๋า (งวด 2/10)'
+    ]);
+
+    const all = makeReqRes({});
+    await handler(all.req, all.res);
+    const allBody = JSON.parse(all.res._getData());
+    ['2026-11', '2026-12', '2027-01'].forEach(month => {
+      expect(allBody[month][T1_KEY].cycleMonth).toBe(month);
+    });
+    expect(allBody['2026-11'][T1_KEY].actual).toBe(4129.6);
+    expect(allBody['2026-12'][T1_KEY].actual).toBe(4776.6);
+  });
+
+  it('CM-AC-6 POST: {paid:true, cycleMonth:"2026-12"} to 2026-12 pays only the dueMonth 2026-12 installments', async () => {
+    await seedT1();
+    const { req, res } = makeReqRes({
+      method: 'POST',
+      body: { month: '2026-12', expense_data: { [T1_KEY]: { paid: true, cycleMonth: '2026-12' } } }
+    });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    const iphone = await scheduleOf('ip_5389d632ea70');
+    const hat = await scheduleOf('ip_7b1ff1688332');
+    expect(iphone.filter(row => row.paid).map(row => row.dueMonth)).toEqual(['2026-11', '2026-12']);
+    expect(hat.filter(row => row.paid).map(row => row.dueMonth)).toEqual(['2026-12']);
+    const stored = await db.collection('monthly_expense').findOne({ userId: USER_A, month: '2026-12' });
+    expect(JSON.stringify(stored ?? {})).not.toMatch(/ccr_|cci_|cycleMonth|resolvedDueDate/);
+  });
+
+  it('CM-AC-6 POST: a stale cycleMonth (2026-11 on table 2026-12) skips the card row while plain rows still save', async () => {
+    await seedT1();
+    const { req, res } = makeReqRes({
+      method: 'POST',
+      body: {
+        month: '2026-12',
+        expense_data: {
+          [T1_KEY]: { paid: true, cycleMonth: '2026-11' },
+          ข้าว: { name: 'ข้าว', actual: 100, account: 'ttb', paid: false }
+        }
+      }
+    });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect((await scheduleOf('ip_5389d632ea70')).filter(row => row.paid).map(row => row.dueMonth)).toEqual(['2026-11']);
+    expect((await scheduleOf('ip_7b1ff1688332')).some(row => row.paid)).toBe(false);
+    const stored = await db.collection('monthly_expense').findOne({ userId: USER_A, month: '2026-12' });
+    expect(stored!.ข้าว).toEqual({ name: 'ข้าว', actual: 100, account: 'ttb', paid: false });
+    expect(stored![T1_KEY]).toBeUndefined();
+  });
+
+  it('row 35 / mandatory 6: copy-previous-month POST ({paid:false, cycleMonth: M-1}) never unticks the paid cycle M', async () => {
+    await seedT1({ iphonePaid: [1, 2], hatPaid: [1] });
+    const { req, res } = makeReqRes({
+      method: 'POST',
+      body: { month: '2026-12', expense_data: { [T1_KEY]: { paid: false, cycleMonth: '2026-11' } } }
+    });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect((await scheduleOf('ip_5389d632ea70')).filter(row => row.paid).map(row => row.dueMonth)).toEqual(['2026-11', '2026-12']);
+    expect((await scheduleOf('ip_7b1ff1688332')).filter(row => row.paid).map(row => row.dueMonth)).toEqual(['2026-12']);
   });
 });

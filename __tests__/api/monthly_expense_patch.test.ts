@@ -2,7 +2,7 @@
 // ADR-028 — PATCH /api/monthly_expense (strict per-row paid toggle), Mongo mode against an in-process MongoDB.
 import { MongoMemoryServer } from '../helpers/mongoReplSet';
 import { createMocks } from 'node-mocks-http';
-import { buildInstallmentRowKey } from '../../src/shared/utils/creditCardUtils';
+import { buildInstallmentRowKey, buildRevolvingRowKey } from '../../src/shared/utils/creditCardUtils';
 
 const USER_A = 'patch-user-a';
 const USER_B = 'patch-user-b';
@@ -197,5 +197,99 @@ describe('PATCH /api/monthly_expense — resolvedDueDate is never persisted (AC-
     expect([200, 400]).toContain(result.status);
     const doc = await getDoc();
     expect(JSON.stringify(doc ?? {})).not.toContain('resolvedDueDate');
+  });
+});
+
+// spec-credit-card-cycle-month-placement CM-5 / CM-AC-6: ccr_ PATCH writes cycle `month` for every card, and the
+// optional client cycleMonth must equal `month` (409 cycle_mismatch otherwise). T1-shaped card: statement 15 / due 4
+// (offset 1). "updateUserCreditData not called" is proven here by the stored doc being byte-identical, including the
+// updatedAt that every updateUserCreditData call re-stamps; creditCardCycleMonthPaid.test.ts asserts the call count.
+describe('PATCH /api/monthly_expense — ccr_ cycle-month target (CM-5)', () => {
+  const T1 = 'cc_e11f636c2aa0';
+  const T1_KEY = buildRevolvingRowKey(T1);
+  const t1Card = { id: T1, name: 'Krungsri T1', creditLimit: 80000, annualRate: 0, minPaymentPercent: 10, statementDay: 15, dueDay: 4, color: '#5d5bff', bankName: '', last4: '' };
+  const SEEDED_AT = '2026-12-01T00:00:00.000Z';
+  const scheduleRow = (no: number, dueMonth: string, paid = false) => ({
+    no, dueMonth, payment: 4129.6, principal: 4129.6, interest: 0, paid, paidAt: paid ? '2026-11-30T00:00:00.000Z' : null, paidSource: paid ? 'expense_table' : null
+  });
+  const iphone = (paidNos: number[] = [1]) => ({
+    id: 'ip_5389d632ea70', cardId: T1, itemName: 'iPhone', totalPrice: 41296, months: 10, startMonth: '2026-11',
+    status: 'ongoing', cancelledAt: null, createdAt: 'n', updatedAt: 'n',
+    schedule: ['2026-11', '2026-12', '2027-01'].map((dueMonth, i) => scheduleRow(i + 1, dueMonth, paidNos.includes(i + 1)))
+  });
+  const seedT1 = (paidNos: number[] = [1]) =>
+    db.collection('credit_cards').insertOne({ userId: USER_A, cards: [t1Card], plans: [iphone(paidNos)], cycles: [], updatedAt: SEEDED_AT });
+  const creditDoc = async () => {
+    const doc = await db.collection('credit_cards').findOne({ userId: USER_A });
+    delete doc._id;
+    return doc;
+  };
+  const paidMonths = async () => (await creditDoc()).plans[0].schedule
+    .filter((row: { paid: boolean }) => row.paid).map((row: { dueMonth: string }) => row.dueMonth);
+
+  it('mandatory 1: offset-1 PATCH {month 2026-12, cycleMonth 2026-12} succeeds and writes only cycle 2026-12', async () => {
+    await seedT1();
+    const result = await patch({ month: '2026-12', key: T1_KEY, cycleMonth: '2026-12', paid: true });
+    expect(result.status).toBe(200);
+    expect(result.json).toMatchObject({ success: true, paid: true });
+    expect(await paidMonths()).toEqual(['2026-11', '2026-12']);
+    const doc = await creditDoc();
+    expect(doc.updatedAt).not.toBe(SEEDED_AT);
+    expect(doc.plans[0].schedule[2]).toEqual(scheduleRow(3, '2027-01'));
+    expect(await db.collection('monthly_expense').countDocuments()).toBe(0);
+  });
+
+  it('PATCH without cycleMonth targets cycle `month`; unticking reverses that cycle only', async () => {
+    await seedT1();
+    expect((await patch({ month: '2026-12', key: T1_KEY, paid: true })).status).toBe(200);
+    expect(await paidMonths()).toEqual(['2026-11', '2026-12']);
+    expect((await patch({ month: '2026-12', key: T1_KEY, paid: false })).status).toBe(200);
+    expect(await paidMonths()).toEqual(['2026-11']);
+  });
+
+  it('mandatory 2: stale-tab cycleMonth gives 409 cycle_mismatch and writes nothing', async () => {
+    await seedT1();
+    const before = await creditDoc();
+    const stale = await patch({ month: '2026-12', key: T1_KEY, cycleMonth: '2026-11', paid: true });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error).toBe('cycle_mismatch');
+    const staleJan = await patch({ month: '2027-01', key: T1_KEY, cycleMonth: '2026-12', paid: true });
+    expect(staleJan.status).toBe(409);
+    expect(staleJan.json.error).toBe('cycle_mismatch');
+    expect(await creditDoc()).toEqual(before);
+  });
+
+  it('malformed cycleMonth (2026-13) is rejected with 400 before any write', async () => {
+    await seedT1();
+    const before = await creditDoc();
+    expect((await patch({ month: '2026-12', key: T1_KEY, cycleMonth: '2026-13', paid: true })).status).toBe(400);
+    expect(await creditDoc()).toEqual(before);
+  });
+
+  it('mandatory 5: an idempotent replay returns ok and changes nothing', async () => {
+    await seedT1([1, 2]);
+    const before = await creditDoc();
+    const replay = await patch({ month: '2026-12', key: T1_KEY, cycleMonth: '2026-12', paid: true });
+    expect(replay.status).toBe(200);
+    expect(replay.json.paid).toBe(true);
+    expect(await creditDoc()).toEqual(before);
+  });
+
+  it('offset-0 card (statement 5 / due 20) is unchanged: cycle `month`, stale cycleMonth 409', async () => {
+    const card0 = { ...t1Card, id: 'cc_0ff5e70ff5e7', statementDay: 5, dueDay: 20 };
+    await db.collection('credit_cards').insertOne({
+      userId: USER_A, cards: [card0], cycles: [], updatedAt: SEEDED_AT,
+      plans: [{ ...iphone([]), cardId: card0.id }]
+    });
+    expect((await patch({ month: '2026-12', key: buildRevolvingRowKey(card0.id), cycleMonth: '2026-11', paid: true })).status).toBe(409);
+    expect((await patch({ month: '2026-12', key: buildRevolvingRowKey(card0.id), cycleMonth: '2026-12', paid: true })).status).toBe(200);
+    expect(await paidMonths()).toEqual(['2026-12']);
+  });
+
+  it('cci_ PATCH is unchanged: month = schedule dueMonth (CM-AC-7)', async () => {
+    await seedT1();
+    expect((await patch({ month: '2026-12', key: buildInstallmentRowKey('ip_5389d632ea70', 2), paid: true })).status).toBe(200);
+    expect(await paidMonths()).toEqual(['2026-11', '2026-12']);
+    expect((await patch({ month: '2027-01', key: buildInstallmentRowKey('ip_5389d632ea70', 2), paid: true })).status).toBe(404);
   });
 });

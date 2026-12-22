@@ -65,7 +65,7 @@ describe('CardExpenseDetailsDialog', () => {
     const { dialog } = openDialog();
 
     expect(dialog).toHaveAttribute('aria-modal', 'true');
-    // subtitle = billing cycle the row shows (spec-credit-card-due-month-placement §UX)
+    // subtitle = billing cycle the row shows (= the table month since spec-credit-card-cycle-month-placement CM-1)
     expect(within(dialog).getByText(`รอบบิล ${formatMonthKeyTH(MONTH)}`)).toBeInTheDocument();
     expect(within(dialog).getByText(`${formatCurrency(1300)} ฿`)).toBeInTheDocument();
     expect(within(dialog).getByText('เครื่องใช้ไฟฟ้ารายการยาวสำหรับทดสอบการตัดบรรทัด')).toBeInTheDocument();

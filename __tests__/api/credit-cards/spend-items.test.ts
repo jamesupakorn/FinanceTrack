@@ -194,7 +194,8 @@ describe.each(['json', 'mongo'] as const)('spend items / card totals (%s)', mode
     expect(await store.getUserCreditData('u1')).toEqual(before);
     const write = jest.mocked(store.updateUserCreditData);
     write.mockClear();
-    expect((await call(expense, 'PATCH', { month, key, paid: true, paymentAction: 'minimum' })).status).toBe(200);
+    // PP-4: a minimum now needs a payment date inside (S_M 2026-10-15, S_{M+1} 2026-11-15]
+    expect((await call(expense, 'PATCH', { month, key, paid: true, paymentAction: 'minimum', paymentDate: '2026-11-01' })).status).toBe(200);
     expect(write).toHaveBeenCalledTimes(1);
     let data = await store.getUserCreditData('u1');
     expect(data.cycles[0]).toMatchObject({ paymentAction: 'minimum', paidSource: 'card_total' });
@@ -203,11 +204,16 @@ describe.each(['json', 'mongo'] as const)('spend items / card totals (%s)', mode
     expect(data.plans[1].schedule?.[0].paid).toBe(false);
     result = await call(expense, 'GET', {}, { month });
     expect(result.body[key]).toMatchObject({ actual: 1300, paid: true, breakdown: { revolving: { minPaymentDue: 100 } } });
-    await call(expense, 'PATCH', { month, key, paid: true, paymentAction: 'full' });
+    // PP-4 undo first: a direct minimum -> full switch is now 409 undo_required (stored minimum kept)
+    expect((await call(expense, 'PATCH', { month, key, paid: true, paymentAction: 'full' })).status).toBe(409);
     expect((await store.getUserCreditData('u1')).cycles[0].paymentAction).toBe('minimum');
     await call(expense, 'PATCH', { month, key, paid: false });
     data = await store.getUserCreditData('u1');
     expect(data.cycles[0]).toMatchObject({ paymentAction: null, paidAt: null, paidSource: null });
+    // H-2: undo deletes the daily keys (absent, not null)
+    expect('paymentAmount' in data.cycles[0]).toBe(false);
+    expect('paymentDate' in data.cycles[0]).toBe(false);
+    expect('interestMethod' in data.cycles[0]).toBe(false);
     expect(data.plans[0].schedule?.[0].paid).toBe(false);
   });
 

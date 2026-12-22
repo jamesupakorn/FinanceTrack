@@ -52,7 +52,7 @@ export default function SalaryModal({ open, selectedMonth, onClose, onSaved }: S
     }, 40);
     // คืน focus ให้ปุ่มที่เปิดตอนปิดจริงๆ (open → false) เท่านั้น — ผูกไว้ที่นี่ซึ่ง dep คือ [open]
     // ล้วนๆ ไม่ใช่ effect ข้างล่างที่ dep มี onClose ด้วย (บทเรียนเดียวกับ ExpenseCalendarModal.js's
-    // RevolvingConfirmDialog: "ผูก dep กับ [open] เท่านั้นตามบทเรียน BUG-2") ถ้า onClose เป็น
+    // กล่องยืนยันขั้นต่ำเดิม (ถูกลบแล้ว): "ผูก dep กับ [open] เท่านั้นตามบทเรียน BUG-2") ถ้า onClose เป็น
     // arrow function ใหม่ทุก render ของ parent (เช่น pages/workspace/income.js) effect ที่มี onClose
     // ใน dep จะ teardown/re-run ทุกครั้ง แล้ว cleanup เดิมจะดึง focus ออกจาก dialog ทั้งที่ modal ยังเปิดอยู่
     return () => {

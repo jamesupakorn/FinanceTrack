@@ -17,14 +17,22 @@
  *   field ใหม่ต้องเพิ่ม **ทั้งสองที่** มิฉะนั้นโหมด JSON ทำงานปกติแต่ Mongo กลืนข้อมูลหายเงียบ ๆ (AC-73)
  *
  * userId เป็น argument แรกที่บังคับเสมอ และไม่มีฟังก์ชันอ่านแบบไม่ scope ผู้ใช้ (R-3)
+ *
+ * P-1 R-9: ค่าที่คืน (getUserCreditData และผลของ updateUserCreditData) เป็น read projection ของแผนสินเชื่อ
+ *   (projectCreditDataForRead) — updater ได้ข้อมูลที่เก็บไว้จริง (ไม่ project) และสิ่งที่ persist คือค่าที่ updater คืนเท่านั้น
+ *
+ * Mongo: ความ atomic มาจาก transaction ของ withAudit ฝั่งผู้เรียก ไม่ใช่จากไฟล์นี้ (TD-H11) — ดู updateUserCreditData
  */
 
 import { isJsonMode, getMongoCollection } from '../../../../lib/dataSource';
 import { getUserData, updateUserData } from '../../../backend/data/userUtils';
 import { assertScopedUserId } from './userRequest';
+import { relabelDuplicateKeyAsTransient } from './mongoTransactionErrors';
+import { CREDIT_CARDS_COLLECTION, CREDIT_CARDS_UNIQUE_INDEX_NAME } from './creditCardIndex';
 import type { CardLike, PlanLike, StoredRevolvingCycle, StoredSpendItem } from '../creditCardRevolving';
+import { projectCreditDataForRead } from '../loanPaymentOverride';
 
-const COLLECTION_NAME = 'credit_cards';
+const COLLECTION_NAME = CREDIT_CARDS_COLLECTION;
 const JSON_FILENAME = 'credit_cards.json';
 
 export interface CreditData {
@@ -75,19 +83,30 @@ export async function getUserCreditData(userId: unknown): Promise<CreditData> {
   const scopedUserId = assertUserScope(userId);
 
   if (isJsonMode()) {
-    return normaliseCreditData(getUserData(JSON_FILENAME, scopedUserId));
+    return projectCreditDataForRead(normaliseCreditData(getUserData(JSON_FILENAME, scopedUserId)));
   }
 
   const collection = await getMongoCollection(COLLECTION_NAME);
   // scope ด้วย userId เท่านั้น — ห้าม fallback ไป { userId: { $exists: false } } (BR-CC-001)
   const doc = await collection.findOne({ userId: scopedUserId });
-  return normaliseCreditData(doc);
+  return projectCreditDataForRead(normaliseCreditData(doc));
 }
 
 /**
- * แก้ไขเอกสารบัตรเครดิตของผู้ใช้แบบ transactional
+ * แก้ไขเอกสารบัตรเครดิตของผู้ใช้ (read → updater → write)
+ *
+ * JSON: updateUserData ทำงานแบบ serialised ต่อไฟล์อยู่แล้ว
+ * Mongo (TD-H11): ตัวไฟล์นี้เป็นแค่ read-modify-write ธรรมดา (findOne → updateOne upsert) ไม่มี version field
+ *   และไม่มี retry loop ของตัวเอง — ความ atomic มาจาก session.withTransaction ของ withAudit ฝั่งผู้เรียก
+ *   (wrapCollection ผูก findOne/updateOne เข้ากับ session นั้น) ถ้ามีการเขียนซ้อนกัน ฝั่งที่แพ้จะได้ WriteConflict
+ *   (TransientTransactionError) แล้ว withTransaction รัน handler ทั้งตัวใหม่
+ *   - เรียกได้จาก handler ที่ห่อด้วย withAudit เท่านั้น (นอก transaction ไม่มีอะไรกัน lost update)
+ *   - catch ของ route ต้องเรียก rethrowIfTransientTransactionError เป็นบรรทัดแรก มิฉะนั้น retry จะกลายเป็น 500
+ *   - updater ต้องเป็น pure function ของ snapshot ที่ได้รับ (ไม่มี side effect ภายนอก) เพราะทั้ง handler อาจถูกรันซ้ำ
+ *   - ครั้งแรกของผู้ใช้ (ยังไม่มีเอกสาร) ป้องกันเอกสารซ้ำด้วย unique index uniq_credit_cards_userId
+ *     (scripts/setupCreditCardsUniqueIndex.ts) — E11000 จาก index นี้ถูก relabel เป็น transient เพื่อให้ retry
  * @param {string} userId - บังคับ
- * @param {(data: object) => object} updater - รับ snapshot คืนโครงสร้างใหม่
+ * @param {(data: object) => object} updater - รับ snapshot คืนโครงสร้างใหม่ (pure, รันซ้ำได้)
  * @returns {Promise<object>} ข้อมูลหลังบันทึก
  */
 export async function updateUserCreditData(
@@ -105,7 +124,7 @@ export async function updateUserCreditData(
       const updated = normaliseCreditData(updater(current));
       return { ...updated, updatedAt: new Date().toISOString() };
     });
-    return normaliseCreditData(next);
+    return projectCreditDataForRead(normaliseCreditData(next));
   }
 
   const collection = await getMongoCollection(COLLECTION_NAME);
@@ -122,10 +141,17 @@ export async function updateUserCreditData(
     spendItems: updated.spendItems,
     updatedAt: new Date().toISOString()
   };
-  await collection.updateOne(
-    { userId: scopedUserId },
-    { $set: payload },
-    { upsert: true }
-  );
-  return normaliseCreditData(payload);
+  try {
+    await collection.updateOne(
+      { userId: scopedUserId },
+      { $set: payload },
+      { upsert: true }
+    );
+  } catch (error) {
+    // first-write race under uniq_credit_cards_userId → transient so withAudit's withTransaction retries (TD-H11).
+    // Never catch-and-continue: inside a transaction the server has already aborted it (same as upsertMonthlyExpenseDoc)
+    relabelDuplicateKeyAsTransient(error, CREDIT_CARDS_UNIQUE_INDEX_NAME);
+    throw error;
+  }
+  return projectCreditDataForRead(normaliseCreditData(payload));
 }

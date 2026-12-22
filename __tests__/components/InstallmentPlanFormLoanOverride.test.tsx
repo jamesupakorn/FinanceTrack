@@ -2,7 +2,8 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import InstallmentPlanForm from '../../src/frontend/components/InstallmentPlanForm';
-import { buildSchedule, getCurrentMonthKey } from '../../src/shared/utils/creditCardUtils';
+import { buildSchedule, getCurrentMonthKey, round2 } from '../../src/shared/utils/creditCardUtils';
+import { applyLoanMonthlyPaymentOverride, editFutureLoanInstallment } from '../../src/shared/utils/loanPaymentMath';
 
 jest.mock('../../src/shared/utils/frontend/toast', () => ({ showToast: jest.fn() }));
 
@@ -18,14 +19,16 @@ async function fillLoan(user: ReturnType<typeof userEvent.setup>) {
   await user.selectOptions(screen.getByRole('combobox', { name: 'เดือน' }), '3');
 }
 
-const calculatedFirstPayment = buildSchedule({
+const LOAN_INPUT = {
   totalPrice: 1200,
   months: 6,
   startMonth: '2026-01',
   annualRate: 6,
   interestMode: 'calculated',
   calcMethod: 'effective'
-}).schedule[0].payment;
+};
+const freshSchedule = buildSchedule(LOAN_INPUT).schedule;
+const calculatedFirstPayment = freshSchedule[0].payment;
 
 function makeZeroPaidPlan(overrides: Record<string, unknown> = {}) {
   return {
@@ -99,17 +102,41 @@ describe('InstallmentPlanForm — loan installment payment override (I-5)', () =
     expect(screen.queryByLabelText('ค่างวดที่ต้องการ (บาท)')).toBeNull();
   });
 
-  test('AC-LPO-16: Case A prefills when stored row 1 differs from the fresh buildSchedule, empty when equal', () => {
-    const differing = makeZeroPaidPlan({ schedule: [{ no: 1, dueMonth: '2026-01', payment: 999, principal: 0, interest: 0, paid: false }] });
-    const { unmount } = render(<InstallmentPlanForm open cards={[loan]} plan={differing} />);
+  // OQ-B2 (decided 2026-12-13): with no stored field the prefill uses the server's verified inference
+  // (resolveLoanPaymentOverride) — a bare row-1 difference is no longer enough.
+  test('AC-LPO-16 / OQ-B2: Case A prefills a verified legacy override, empty when row 1 equals the fresh schedule', () => {
+    const verified = applyLoanMonthlyPaymentOverride({ ...LOAN_INPUT, schedule: freshSchedule }, 210);
+    if (!verified.ok) throw new Error(verified.reason);
+    const legacy = makeZeroPaidPlan({ schedule: verified.value.schedule });
+    const { unmount } = render(<InstallmentPlanForm open cards={[loan]} plan={legacy} />);
     const input = screen.getByLabelText('ค่างวดที่ต้องการ (บาท)') as HTMLInputElement;
-    expect(input.value).toBe('999.00');
+    expect(input.value).toBe('210.00');
     unmount();
 
-    const equal = makeZeroPaidPlan();
+    const equal = makeZeroPaidPlan({ schedule: freshSchedule });
     render(<InstallmentPlanForm open cards={[loan]} plan={equal} />);
     const input2 = screen.getByLabelText('ค่างวดที่ต้องการ (บาท)') as HTMLInputElement;
     expect(input2.value).toBe('');
+  });
+
+  test('OQ-B2: the stored monthlyPaymentOverride field is used first', () => {
+    const plan = makeZeroPaidPlan({ schedule: freshSchedule, monthlyPaymentOverride: 300 });
+    render(<InstallmentPlanForm open cards={[loan]} plan={plan} />);
+    expect((screen.getByLabelText('ค่างวดที่ต้องการ (บาท)') as HTMLInputElement).value).toBe('300.00');
+  });
+
+  test('OQ-B2 / E-8: a zero-paid plan with a row-1 one-off future edit prefills empty', () => {
+    const edited = editFutureLoanInstallment({ ...LOAN_INPUT, schedule: freshSchedule }, 1, 250);
+    if (!edited.ok) throw new Error(edited.reason);
+    expect(edited.value.schedule[0].payment).toBe(250);
+    render(<InstallmentPlanForm open cards={[loan]} plan={makeZeroPaidPlan({ schedule: edited.value.schedule })} />);
+    expect((screen.getByLabelText('ค่างวดที่ต้องการ (บาท)') as HTMLInputElement).value).toBe('');
+  });
+
+  test('OQ-B2: a rounding-cent level row 1 prefills empty', () => {
+    const schedule = freshSchedule.map((row, index) => (index === 0 ? { ...row, payment: round2(row.payment + 0.01) } : row));
+    render(<InstallmentPlanForm open cards={[loan]} plan={makeZeroPaidPlan({ schedule })} />);
+    expect((screen.getByLabelText('ค่างวดที่ต้องการ (บาท)') as HTMLInputElement).value).toBe('');
   });
 
   test('AC-LPO-17/19: a valid override updates the preview and is forwarded to onSubmit', async () => {
