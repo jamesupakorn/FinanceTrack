@@ -1,4 +1,4 @@
-import { addMonths, buildInstallmentRowKey, INSTALLMENT_KEY_RE } from './creditCardUtils';
+import { buildInstallmentRowKey, INSTALLMENT_KEY_RE } from './creditCardUtils';
 
 const MONTH_KEY_PATTERN = /^\d{4}-\d{2}$/;
 
@@ -14,19 +14,17 @@ export interface SequentialPaidResult {
 }
 
 /**
- * Rows already due (current month and earlier) that the user may confirm as paid when creating a plan; future rows excluded.
- * `row.dueMonth` is the billing-cycle month, which is also the expense-table month for every card (CM-1), so
- * production callers (InstallmentPlanForm, LoanForm) pass dueMonthOffset = 0 (OQ-CM-5). The optional offset shifts the
- * comparison month to addMonths(dueMonth, dueMonthOffset) for date-keyed callers; no production caller uses it today.
+ * Rows already due (`dueMonth` ≤ current month) that the user may confirm as paid when creating a plan; future rows excluded.
+ * `row.dueMonth` is the billing-cycle month, which is also the expense-table month for every card and loan
+ * (CM-1, OQ-CM-5), so no offset applies.
  */
 export function findTickableInstallments(
   schedule: ReadonlyArray<{ no: number; dueMonth: string; payment: number }>,
-  currentMonthKey: string,
-  dueMonthOffset: 0 | 1 = 0
+  currentMonthKey: string
 ): TickableInstallment[] {
   if (!MONTH_KEY_PATTERN.test(currentMonthKey)) return [];
   return schedule
-    .filter(row => MONTH_KEY_PATTERN.test(row.dueMonth) && addMonths(row.dueMonth, dueMonthOffset) <= currentMonthKey)
+    .filter(row => MONTH_KEY_PATTERN.test(row.dueMonth) && row.dueMonth <= currentMonthKey)
     .map(({ no, dueMonth, payment }) => ({ no, dueMonth, payment }))
     .sort((a, b) => a.no - b.no);
 }

@@ -276,10 +276,24 @@ export function resolveCardDueDate(
 /**
  * วันตัดรอบ (statement cut-off) ของเดือนปฏิทิน monthKey — clamp สิ้นเดือนแบบเดียวกับ resolveCardDueDate
  * ไม่ใช่วันครบกำหนด; ใช้แทนการเรียก resolveInstallmentDueDate จากนอกไฟล์นี้ (AC-11)
+ * statementDay ว่าง/เสียได้สิ้นเดือน ต่างจาก resolveCardStatementDay (null) โดยตั้งใจ — อันนั้นสำหรับเครื่องหมายปฏิทิน
  * @returns 'YYYY-MM-DD' หรือ null เมื่อ monthKey ไม่ถูกต้อง
  */
 export function resolveStatementCutoffDate(statementDay: DayLike, monthKey: string): string | null {
   return resolveInstallmentDueDate(statementDay as number | string, monthKey);
+}
+
+/**
+ * วันตัดรอบ (เลขวัน) ของบัตรในเดือน monthKey สำหรับเครื่องหมายวันสรุปยอดบนปฏิทิน
+ * สินเชื่อไม่มีรอบบิล → null (BR-CC-037) · statementDay ว่าง/เสีย → null (ไม่ fallback สิ้นเดือน ต่างจาก
+ * resolveStatementCutoffDate โดยตั้งใจ — คงพฤติกรรมปฏิทินเดิม) · clamp/EOM ผ่าน resolveDueDayForMonth
+ */
+export function resolveCardStatementDay(
+  card: { statementDay?: unknown; cardType?: unknown },
+  monthKey: string
+): number | null {
+  if (isLoanCardType(card?.cardType)) return null;
+  return resolveDueDayForMonth(card?.statementDay, getDaysInMonthKey(monthKey));
 }
 
 /**

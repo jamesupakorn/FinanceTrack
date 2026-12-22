@@ -402,8 +402,7 @@ export default function LoanForm({
       const currentMonthKey = getCurrentMonthKey();
       const rows = findTickableInstallments(
         preview.schedule.map(row => ({ ...row, payment: Number(row.payment) })),
-        currentMonthKey,
-        0
+        currentMonthKey
       );
       if (rows.length > 0) {
         setBackdate({
