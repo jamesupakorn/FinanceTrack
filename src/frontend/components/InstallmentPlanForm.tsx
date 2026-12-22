@@ -12,7 +12,6 @@ import {
   validatePlanInput,
   getCurrentMonthKey,
   addMonths,
-  cardDueMonthOffset,
   MAX_INSTALLMENTS_PER_PLAN,
   MAX_LOAN_INSTALLMENTS_PER_PLAN,
   isLoanCardType,
@@ -505,11 +504,11 @@ export default function InstallmentPlanForm({
         ...result.value,
         calcMethod: result.value.calcMethod ?? undefined
       });
-      const selectedCard = cards.find(item => item.id === result.value.cardId);
+      // งวดที่ dueMonth (รอบบิล) <= เดือนนี้ ทุกบัตร — ตรงกับตารางรายจ่ายที่วางตามรอบบิล (CM-1, OQ-CM-5) เหมือน LoanForm
       const rows = findTickableInstallments(
         schedule,
         currentMonthKey,
-        cardDueMonthOffset(selectedCard ?? {})
+        0
       );
       if (rows.length > 0) {
         setBackdate({

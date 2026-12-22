@@ -157,6 +157,26 @@ describe('InstallmentPlanForm backdated confirmation', () => {
     expect(screen.queryByRole('dialog', { name: /มีงวดที่ถึงกำหนดแล้ว/ })).not.toBeInTheDocument();
   });
 
+  // CM-AC-14 / OQ-CM-5 (spec-credit-card-cycle-month-placement row 31): an offset-1 card (statement 15 / due 4) creating a
+  // plan whose first installment is the current cycle (2026-10) is now offered that row, nothing pre-selected. Before CM
+  // the dialog shifted dueMonth by the card offset and offered nothing (the plan saved straight away).
+  it('CM-AC-14: an offset-1 card is offered its current-cycle installment, with nothing pre-selected', () => {
+    const T1 = { id: 'c15', name: 'Krungsri T1', statementDay: 15, dueDay: 4 };
+    const onSubmit = jest.fn();
+    render(<InstallmentPlanForm open cards={[T1]} onClose={jest.fn()} onSubmit={onSubmit} />);
+    fillCurrentMonthPlan();
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'มีงวดที่ถึงกำหนดแล้ว 1 งวด' });
+    expect(within(dialog).getByText('งวด 1/10 · ต.ค. 2569 · 4,500.00 บาท')).toBeInTheDocument();
+    const pills = within(dialog).getAllByRole('button', { name: 'ยังไม่ชำระ — แตะเพื่อยืนยัน' });
+    expect(pills).toHaveLength(1);
+    expect(pills[0]).toHaveAttribute('aria-pressed', 'false');
+    expect(within(dialog).queryByRole('button', { name: '✓ ชำระแล้ว' })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยัน' }));
+    expect(onSubmit.mock.calls[0][1]).toEqual({ paidInstallmentNos: [] });
+  });
+
   it('locks all dialog actions and ignores cancel keys while submitting', () => {
     const props = { open: true, cards: [CARD], onClose: jest.fn(), onSubmit: jest.fn() };
     const { rerender } = render(<InstallmentPlanForm {...props} />);

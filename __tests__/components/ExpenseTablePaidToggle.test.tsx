@@ -110,7 +110,7 @@ describe('ExpenseTable optimistic paid toggle (ADR-028)', () => {
     fireEvent.click(minimum);
     await waitFor(() => expect(within(dialog).getByLabelText('วันที่ชำระ')).toHaveValue(PAY_DATE));
     fireEvent.click(within(dialog).getByRole('button', { name: 'ยืนยันชำระ 100.00 ฿' }));
-    // 6th arg = cycleMonth guard (spec-credit-card-due-month-placement DP-4); PP-9 also uses it to load the basis
+    // 6th arg = cycleMonth guard (DP-4; must equal the table month since CM-5); PP-9 also uses it to load the basis
     // 7th arg (PP-6) = payment date for minimum; the amount is never sent for minimum
     await waitFor(() => expect(api.setPaid).toHaveBeenCalledWith(MONTH, key, true, undefined, 'minimum', MONTH, { paymentDate: PAY_DATE }));
     expect(trigger).toHaveAttribute('aria-pressed', 'false');

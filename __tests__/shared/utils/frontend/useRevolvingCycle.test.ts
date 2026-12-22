@@ -65,7 +65,9 @@ it('AC-CD40: offset-0 cards read the card total for the viewed month unchanged',
   expect(expenseAPI.getByMonth).not.toHaveBeenCalledWith(FEB);
 });
 
-describe('card-total table month for offset-1 cards (spec-credit-card-total-month)', () => {
+// spec-credit-card-cycle-month-placement CM-1 (row 16): the ccr_ row of cycle M lives in table M for every card,
+// so the hook reads getByMonth(cycle month) — the old due-month derivation (spec-credit-card-total-month) is reversed.
+describe('card-total table month for offset-1 cards (CM-1: table month = cycle month)', () => {
   const CARD_OFFSET1 = { ...CARD, statementDay: 25, dueDay: 10 };
   const getByMonth = expenseAPI.getByMonth as jest.Mock;
 
@@ -73,18 +75,18 @@ describe('card-total table month for offset-1 cards (spec-credit-card-total-mont
     jest.useRealTimers();
   });
 
-  it('AC-CD39: statement 25 / due 10, cycle 2026-10 reads table month 2026-11 and shows that row', async () => {
+  it('AC-CD39 (reversed): statement 25 / due 10, cycle 2026-10 reads table month 2026-10 and shows that row', async () => {
     jest.useFakeTimers({ now: new Date('2026-11-05T09:00:00'), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask'] });
     expect(getPayableCycleMonth(CARD_OFFSET1, '2026-11')).toBe('2026-10');
     getByMonth.mockImplementation(async (m: string) => ({
-      ccr_x: m === '2026-11'
+      ccr_x: m === '2026-10'
         ? { actual: 4200, breakdown: { installmentTotal: 700 } }
         : { actual: 1, breakdown: { installmentTotal: 1 } }
     }));
     const { result } = renderHook(() => useRevolvingCycle({ card: CARD_OFFSET1, month: '2026-10' }));
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    expect(getByMonth).toHaveBeenCalledWith('2026-11');
-    expect(getByMonth).not.toHaveBeenCalledWith('2026-10');
+    expect(getByMonth).toHaveBeenCalledWith('2026-10');
+    expect(getByMonth).not.toHaveBeenCalledWith('2026-11');
     expect(result.current.cardTotal).toEqual({ actual: 4200, installmentTotal: 700 });
   });
 
@@ -93,8 +95,8 @@ describe('card-total table month for offset-1 cards (spec-credit-card-total-mont
     const held = new Promise(r => { release = r; });
     const { result, rerender } = renderHook(({ month }) => useRevolvingCycle({ card: CARD_OFFSET1, month }), { initialProps: { month: JAN } });
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    // JAN (offset 1) -> table month 2099-02 is held; FEB -> 2099-03 resolves immediately
-    getByMonth.mockImplementation((m: string) => (m === '2099-02'
+    // JAN -> table month JAN is held; FEB -> FEB resolves immediately (CM-1: no offset shift)
+    getByMonth.mockImplementation((m: string) => (m === JAN
       ? held
       : Promise.resolve({ ccr_x: { actual: 222, breakdown: { installmentTotal: 0 } } })));
     api.setRevolvingAction.mockResolvedValue(chain([{ month: JAN, newSpend: 1000, paymentAction: 'full' }]));
@@ -109,33 +111,35 @@ describe('card-total table month for offset-1 cards (spec-credit-card-total-mont
     expect(result.current.cardTotal).toEqual({ actual: 222, installmentTotal: 0 });
   });
 
-  it('AC-CD42: the post-action re-read (s-2) uses the same derived key as the load read', async () => {
+  it('AC-CD42: the post-action re-read (s-2) uses the same month key as the load read', async () => {
     const { result } = renderHook(() => useRevolvingCycle({ card: CARD_OFFSET1, month: '2026-10' }));
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    expect(getByMonth.mock.calls.map(c => c[0])).toEqual(['2026-11']);
+    expect(getByMonth.mock.calls.map(c => c[0])).toEqual(['2026-10']);
 
     api.setRevolvingAction.mockResolvedValue(chain([{ month: JAN, newSpend: 1000, paymentAction: 'full' }]));
     await act(async () => { await result.current.payFull(); });
-    expect(getByMonth.mock.calls.map(c => c[0])).toEqual(['2026-11', '2026-11']);
+    expect(getByMonth.mock.calls.map(c => c[0])).toEqual(['2026-10', '2026-10']);
 
     await act(async () => { await result.current.undoPayment(); });
-    expect(getByMonth.mock.calls.map(c => c[0])).toEqual(['2026-11', '2026-11', '2026-11']);
+    expect(getByMonth.mock.calls.map(c => c[0])).toEqual(['2026-10', '2026-10', '2026-10']);
 
     api.saveRevolvingCashback.mockResolvedValue(chain([{ month: JAN, newSpend: 1000, cashbackAmount: 50, paymentAction: null }]));
     await act(async () => { result.current.blurCashback('50'); });
     await waitFor(() => expect(getByMonth).toHaveBeenCalledTimes(4));
-    expect(getByMonth.mock.calls.every(c => c[0] === '2026-11')).toBe(true);
+    expect(getByMonth.mock.calls.every(c => c[0] === '2026-10')).toBe(true);
   });
 
-  it('AC-CD44: EOM statement / due 10 derives 2026-11 and rolls 2026-12 over to 2027-01', async () => {
+  it('AC-CD44 (reversed): EOM statement / due 10 reads 2026-10 and 2026-12 directly (no roll-over)', async () => {
     const eom = { ...CARD, statementDay: 'EOM', dueDay: 10 };
     const first = renderHook(() => useRevolvingCycle({ card: eom, month: '2026-10' }));
     await waitFor(() => expect(first.result.current.status).toBe('ready'));
-    expect(getByMonth).toHaveBeenCalledWith('2026-11');
+    expect(getByMonth).toHaveBeenCalledWith('2026-10');
+    expect(getByMonth).not.toHaveBeenCalledWith('2026-11');
     getByMonth.mockClear();
     const second = renderHook(() => useRevolvingCycle({ card: eom, month: '2026-12' }));
     await waitFor(() => expect(second.result.current.status).toBe('ready'));
-    expect(getByMonth).toHaveBeenCalledWith('2027-01');
+    expect(getByMonth).toHaveBeenCalledWith('2026-12');
+    expect(getByMonth).not.toHaveBeenCalledWith('2027-01');
   });
 });
 

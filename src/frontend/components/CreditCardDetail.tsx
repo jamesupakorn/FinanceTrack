@@ -8,7 +8,7 @@
  * ⚠ ไม่คำนวณเงินเอง: ตัวเลขทุกตัวมาจาก server (card, plans, useRevolvingCycle) เป็นการ "ย้าย" ตำแหน่งเท่านั้น
  *   นอกจาก utilisation (เปอร์เซ็นต์แสดงผลเดิม) — BR-CC-013, SPEND-2/SPEND-4
  *
- * เดือนเริ่มต้นของรอบบิล = รอบที่ครบกำหนดในเดือนนี้ (getPayableCycleMonth, OQ-4) ตั้งเมื่อ card.id เปลี่ยน
+ * เดือนเริ่มต้นของรอบบิล = รอบบิลของเดือนปฏิทินนี้ (getCurrentMonthKey, CM-7 — ตรงกับตารางรายจ่ายเดือนนี้) ตั้งเมื่อ card.id เปลี่ยน
  * (รวม undefined → id เพราะหน้า cards เริ่มเป็น []) ไม่ตั้งใหม่เมื่อข้อมูลบัตรเดิม refresh
  *
  * breakpoint มีตัวเดียว: 768px (`md:` + BP.md) — ตัวควบคุมเพิ่มรายจ่ายเลือกใน JS จาก isMobileView (DD-2)
@@ -19,7 +19,6 @@ import {
   formatDayLabel,
   formatIsoDateTH,
   getCurrentMonthKey,
-  getPayableCycleMonth,
   resolveCardDueDate,
   round2,
   PLAN_STATUS,
@@ -497,13 +496,14 @@ export default function CreditCardDetail({
   spendSavedItemId = null,
   focusKey = null
 }: CreditCardDetailProps) {
+  // รอบบิลเดือนนี้ (CM-7) — ทุกบัตรเท่ากับเดือนปฏิทิน ไม่ขึ้นกับ offset ของบัตรอีกต่อไป
   const payableCycle = useMemo(
-    () => (card ? getPayableCycleMonth(card, getCurrentMonthKey()) : ''),
+    () => (card ? getCurrentMonthKey() : ''),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [card?.statementDay, card?.dueDay]
+    [card?.id]
   );
 
-  const [statementMonth, setStatementMonth] = useState(() => (card ? getPayableCycleMonth(card, getCurrentMonthKey()) : getCurrentMonthKey()));
+  const [statementMonth, setStatementMonth] = useState(() => getCurrentMonthKey());
   // DD-7: false = ผู้ใช้ยังไม่ได้ขยับเดือนในรอบการเข้าชมนี้ → เพิ่มรายจ่ายใช้เดือนปฏิทินปัจจุบัน
   const [monthTouched, setMonthTouched] = useState(false);
   const [trackedCardId, setTrackedCardId] = useState<string | undefined>(card?.id);
@@ -515,7 +515,7 @@ export default function CreditCardDetail({
     setTrackedCardId(card?.id);
     if (card && !hadCard) setHadCard(true);
     if (card && !(!hadCard && monthTouched)) {
-      setStatementMonth(getPayableCycleMonth(card, getCurrentMonthKey()));
+      setStatementMonth(getCurrentMonthKey());
       setMonthTouched(false);
     }
   }

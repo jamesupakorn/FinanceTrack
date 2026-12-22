@@ -1,10 +1,11 @@
 // Bug: a stale spendRefreshKey/spendSavedMonth from an earlier save must not pull a freshly opened detail page off the
-// default month. After the detail redesign the default month is the PAYABLE cycle (OQ-4), read from the switcher label.
+// default month. The default month is the calendar-month cycle for every card (spec-credit-card-cycle-month-placement
+// CM-7, superseding the detail-redesign OQ-4 payable-cycle default), read from the switcher label.
 // Covers AC-CD6, AC-CD30, AC-CD31, AC-CD32 plus the null-then-card default-month and monthTouched-reset amendments.
 import { useEffect } from 'react';
 import { fireEvent, render, screen, type waitFor } from '@testing-library/react';
 import CreditCardDetail from '../../src/frontend/components/CreditCardDetail';
-import { getCurrentMonthKey, getPayableCycleMonth } from '../../src/shared/utils/creditCardUtils';
+import { getCurrentMonthKey } from '../../src/shared/utils/creditCardUtils';
 
 const hookSpy = jest.fn();
 // committed (effect-time) month per card — render-phase calls that React discards do not count as fetches
@@ -48,24 +49,24 @@ const shownMonth = () => document.querySelector('[data-month]')?.getAttribute('d
 const firstFetchedMonth = () => committedSpy.mock.calls[0]?.[0];
 const freeze = (iso: string) => jest.useFakeTimers({ now: new Date(iso), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame'] });
 
-describe('AC-CD6 stale-key guard (default month = payable cycle)', () => {
-  it('mounting with a leftover spendRefreshKey > 0 stays on the payable cycle', () => {
+describe('AC-CD6 stale-key guard (default month = calendar-month cycle, CM-7)', () => {
+  it('mounting with a leftover spendRefreshKey > 0 stays on the calendar-month cycle', () => {
     render(<CreditCardDetail card={card} plans={[]} spendRefreshKey={3} spendSavedMonth="2031-01" />);
-    expect(shownMonth()).toBe(getPayableCycleMonth(card, getCurrentMonthKey()));
+    expect(shownMonth()).toBe(getCurrentMonthKey());
     expect(screen.getByText(/^รอบบิล /)).toBeInTheDocument();
   });
 
   it('a key change after mount switches to the saved month', () => {
     const { rerender } = render(<CreditCardDetail card={card} plans={[]} spendRefreshKey={0} spendSavedMonth={null} />);
-    expect(shownMonth()).toBe(getPayableCycleMonth(card, getCurrentMonthKey()));
+    expect(shownMonth()).toBe(getCurrentMonthKey());
     rerender(<CreditCardDetail card={card} plans={[]} spendRefreshKey={1} spendSavedMonth="2031-01" />);
     expect(shownMonth()).toBe('2031-01');
   });
 
-  it('offset-1 card (EOM/10, now 2026-11-05): the stale key keeps the PAYABLE month 2026-10', () => {
+  it('offset-1 card (EOM/10, now 2026-11-05): the stale key keeps the calendar-month cycle 2026-11', () => {
     freeze('2026-11-05T09:00:00');
     render(<CreditCardDetail card={eomCard} plans={[]} spendRefreshKey={3} spendSavedMonth="2031-01" />);
-    expect(shownMonth()).toBe('2026-10');
+    expect(shownMonth()).toBe('2026-11');
   });
 });
 
@@ -73,9 +74,9 @@ describe('AC-CD30 default month on open (system date 2026-11-05)', () => {
   beforeEach(() => freeze('2026-11-05T09:00:00'));
 
   it.each([
-    ['EOM / due 10', 'EOM', 10, '2026-10'],
+    ['EOM / due 10', 'EOM', 10, '2026-11'],
     ['statement 5 / due 25', 5, 25, '2026-11'],
-    ['statement 25 / due 10', 25, 10, '2026-10'],
+    ['statement 25 / due 10', 25, 10, '2026-11'],
     ['invalid days (offset 0 fallback)', 'abc', 'abc', '2026-11']
   ])('%s opens on %s', (_label, statementDay, dueDay, expected) => {
     render(<CreditCardDetail card={{ ...card, statementDay: statementDay as never, dueDay: dueDay as never }} plans={[]} />);
@@ -83,24 +84,24 @@ describe('AC-CD30 default month on open (system date 2026-11-05)', () => {
     expect(firstFetchedMonth()).toBe(expected);
   });
 
-  it('shows the payable badge and the "รอบที่ต้องชำระ" reset only after leaving the payable cycle', () => {
+  it('shows the "รอบบิลเดือนนี้" badge and the "รอบเดือนนี้" reset only after leaving the current cycle', () => {
     render(<CreditCardDetail card={eomCard} plans={[]} />);
-    expect(screen.getByText('ต้องชำระเดือนนี้')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /กลับไปรอบบิลที่ต้องชำระ/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /เดือนถัดไป/ }));
-    expect(shownMonth()).toBe('2026-11');
-    expect(screen.queryByText('ต้องชำระเดือนนี้')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'กลับไปรอบบิลที่ต้องชำระ (ต.ค. 2569)' }));
+    expect(screen.getByText('รอบบิลเดือนนี้')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /กลับไปรอบบิลเดือนนี้/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /เดือนก่อนหน้า/ }));
     expect(shownMonth()).toBe('2026-10');
+    expect(screen.queryByText('รอบบิลเดือนนี้')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'กลับไปรอบบิลเดือนนี้ (พ.ย. 2569)' }));
+    expect(shownMonth()).toBe('2026-11');
   });
 
-  it('null then card: the default month is initialised when card.id first becomes a value (not locked to the calendar month)', () => {
+  it('null then card: the default month is initialised when card.id first becomes a value', () => {
     const { rerender } = render(<CreditCardDetail card={null} plans={[]} />);
     expect(screen.getByText('ไม่พบบัตรใบนี้')).toBeInTheDocument();
     rerender(<CreditCardDetail card={eomCard} plans={[]} />);
-    expect(shownMonth()).toBe('2026-10');
-    // the calendar month was never committed (and so never fetched) for this card
-    expect(committedSpy.mock.calls.map(call => call[0])).toEqual(['2026-10']);
+    expect(shownMonth()).toBe('2026-11');
+    // only the calendar-month cycle was committed (and so fetched) for this card
+    expect(committedSpy.mock.calls.map(call => call[0])).toEqual(['2026-11']);
   });
 });
 
@@ -115,8 +116,8 @@ describe('AC-CD31 add-flow month (DD-7), EOM/10 card at 2026-11-05', () => {
     expect(onAddPlanForCard).toHaveBeenLastCalledWith(eomCard, '2026-11');
     fireEvent.click(screen.getByRole('button', { name: /เดือนก่อนหน้า/ }));
     add();
-    expect(onAddPlanForCard).toHaveBeenLastCalledWith(eomCard, '2026-09');
-    fireEvent.click(screen.getByRole('button', { name: /กลับไปรอบบิลที่ต้องชำระ/ }));
+    expect(onAddPlanForCard).toHaveBeenLastCalledWith(eomCard, '2026-10');
+    fireEvent.click(screen.getByRole('button', { name: /กลับไปรอบบิลเดือนนี้/ }));
     add();
     expect(onAddPlanForCard).toHaveBeenLastCalledWith(eomCard, '2026-11');
   });
@@ -205,19 +206,21 @@ describe('AC-CD31 add-flow month (DD-7), EOM/10 card at 2026-11-05', () => {
 describe('AC-CD32 card switch (DD-8)', () => {
   beforeEach(() => freeze('2026-11-05T09:00:00'));
 
-  it('a different card.id resets the month to that card\'s payable cycle', () => {
+  it('a different card.id resets the month to the calendar-month cycle', () => {
     const { rerender } = render(<CreditCardDetail card={card} plans={[]} />);
     expect(shownMonth()).toBe('2026-11');
-    rerender(<CreditCardDetail card={eomCard} plans={[]} />);
+    fireEvent.click(screen.getByRole('button', { name: /เดือนก่อนหน้า/ }));
     expect(shownMonth()).toBe('2026-10');
+    rerender(<CreditCardDetail card={eomCard} plans={[]} />);
+    expect(shownMonth()).toBe('2026-11');
   });
 
   it('the same card with a new object identity (loadData refresh) keeps the navigated month', () => {
     const { rerender } = render(<CreditCardDetail card={eomCard} plans={[]} />);
     fireEvent.click(screen.getByRole('button', { name: /เดือนก่อนหน้า/ }));
-    expect(shownMonth()).toBe('2026-09');
+    expect(shownMonth()).toBe('2026-10');
     rerender(<CreditCardDetail card={{ ...eomCard }} plans={[]} />);
-    expect(shownMonth()).toBe('2026-09');
+    expect(shownMonth()).toBe('2026-10');
   });
 
   it('monthTouched resets with the card: after navigating on card A, card B adds with the calendar month again', () => {
@@ -225,7 +228,7 @@ describe('AC-CD32 card switch (DD-8)', () => {
     const { rerender } = render(<CreditCardDetail card={eomCard} plans={[]} onAddPlanForCard={onAddPlanForCard} />);
     fireEvent.click(screen.getByRole('button', { name: /เดือนก่อนหน้า/ }));
     fireEvent.click(screen.getByRole('button', { name: 'เพิ่มรายจ่าย' }));
-    expect(onAddPlanForCard).toHaveBeenLastCalledWith(eomCard, '2026-09');
+    expect(onAddPlanForCard).toHaveBeenLastCalledWith(eomCard, '2026-10');
     rerender(<CreditCardDetail card={card} plans={[]} onAddPlanForCard={onAddPlanForCard} />);
     fireEvent.click(screen.getByRole('button', { name: 'เพิ่มรายจ่าย' }));
     expect(onAddPlanForCard).toHaveBeenLastCalledWith(card, '2026-11');
@@ -235,11 +238,29 @@ describe('AC-CD32 card switch (DD-8)', () => {
     const onAddPlanForCard = jest.fn();
     const { rerender } = render(<CreditCardDetail card={eomCard} plans={[]} onAddPlanForCard={onAddPlanForCard} />);
     fireEvent.click(screen.getByRole('button', { name: /เดือนก่อนหน้า/ }));
-    expect(shownMonth()).toBe('2026-09');
+    expect(shownMonth()).toBe('2026-10');
     rerender(<CreditCardDetail card={null} plans={[]} onAddPlanForCard={onAddPlanForCard} />);
     rerender(<CreditCardDetail card={card} plans={[]} onAddPlanForCard={onAddPlanForCard} />);
     expect(shownMonth()).toBe('2026-11');
     fireEvent.click(screen.getByRole('button', { name: 'เพิ่มรายจ่าย' }));
     expect(onAddPlanForCard).toHaveBeenLastCalledWith(card, '2026-11');
+  });
+});
+
+describe('CM-AC-10: Krungsri T1 (statement 15 / due 4) at 2026-12-21', () => {
+  beforeEach(() => freeze('2026-12-21T09:00:00'));
+
+  it('opens on cycle 2026-12 with the badge; from 2026-11 the reset "รอบเดือนนี้" returns to 2026-12', () => {
+    const t1 = { ...card, id: 'cc_e11f636c2aa0', name: 'Krungsri T1', statementDay: 15, dueDay: 4 };
+    render(<CreditCardDetail card={t1} plans={[]} />);
+    expect(shownMonth()).toBe('2026-12');
+    expect(firstFetchedMonth()).toBe('2026-12');
+    expect(screen.getByText('รอบบิลเดือนนี้')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /เดือนก่อนหน้า/ }));
+    expect(shownMonth()).toBe('2026-11');
+    const reset = screen.getByRole('button', { name: 'กลับไปรอบบิลเดือนนี้ (ธ.ค. 2569)' });
+    expect(reset).toHaveTextContent('รอบเดือนนี้');
+    fireEvent.click(reset);
+    expect(shownMonth()).toBe('2026-12');
   });
 });
