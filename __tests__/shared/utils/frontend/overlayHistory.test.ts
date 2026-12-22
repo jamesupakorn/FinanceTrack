@@ -5,7 +5,7 @@
  */
 
 import { readdirSync, readFileSync, statSync } from 'fs';
-import { join } from 'path';
+import { join, sep } from 'path';
 import {
   OVERLAY_STATE_KEY,
   SELF_POP_TIMEOUT_MS,
@@ -513,7 +513,7 @@ describe('AC-SBC-33 INV-1 single beforePopState owner', () => {
   it('only overlayHistory.ts calls it (D4: WorkspaceShell now registers through registerPopGuard)', () => {
     const callers = [...sourceFiles(join(root, 'src')), ...sourceFiles(join(root, 'pages'))]
       .filter(callsBeforePopState)
-      .map(path => path.slice(root.length + 1));
+      .map(path => path.slice(root.length + 1).split(sep).join('/'));
     expect(callers).toEqual(['src/shared/utils/frontend/overlayHistory.ts']);
   });
 });

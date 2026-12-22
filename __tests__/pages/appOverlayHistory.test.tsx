@@ -4,7 +4,7 @@
  */
 
 import { readdirSync, readFileSync, statSync } from 'fs';
-import { join } from 'path';
+import { join, sep } from 'path';
 import type { ReactNode } from 'react';
 import type { AppProps } from 'next/app';
 import { render, screen } from '@testing-library/react';
@@ -109,6 +109,6 @@ it('installOverlayHistory is imported only by pages/_app.tsx within src/ and pag
   });
   const importers = [...sourceFiles(join(root, 'src')), ...sourceFiles(join(root, 'pages'))]
     .filter(path => /import\s*\{[^}]*\binstallOverlayHistory\b[^}]*\}\s*from/.test(readFileSync(path, 'utf8')))
-    .map(path => path.slice(root.length + 1));
+    .map(path => path.slice(root.length + 1).split(sep).join('/'));
   expect(importers).toEqual(['pages/_app.tsx']);
 });
