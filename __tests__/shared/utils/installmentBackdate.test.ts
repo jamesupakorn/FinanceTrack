@@ -26,15 +26,17 @@ describe('findTickableInstallments', () => {
     expect(findTickableInstallments(schedule, '2026-12').map(r => r.no)).toEqual([1]);
   });
 
-  it('shifts cycle months to the cash month for cards whose due day falls in the next month', () => {
+  it('compares the billing-cycle dueMonth directly with the current month (no offset)', () => {
     const schedule = [
       { no: 1, dueMonth: '2026-10', payment: 394 },
       { no: 2, dueMonth: '2026-11', payment: 394 },
       { no: 3, dueMonth: '2026-12', payment: 394 }
     ];
-    expect(findTickableInstallments(schedule, '2026-11', 1).map(r => r.no)).toEqual([1]);
-    expect(findTickableInstallments(schedule, '2026-11', 0).map(r => r.no)).toEqual([1, 2]);
-    expect(findTickableInstallments(schedule, '2027-01', 1).map(r => r.no)).toEqual([1, 2, 3]);
+    expect(findTickableInstallments(schedule, '2026-10').map(r => r.no)).toEqual([1]);
+    expect(findTickableInstallments(schedule, '2026-11').map(r => r.no)).toEqual([1, 2]);
+    expect(findTickableInstallments(schedule, '2027-01').map(r => r.no)).toEqual([1, 2, 3]);
+    // @ts-expect-error dueMonthOffset was removed (consolidation spec Part 3b)
+    expect(findTickableInstallments(schedule, '2026-11', 1).map(r => r.no)).toEqual([1, 2]);
   });
 
   it('returns an empty list for an invalid current month key', () => {

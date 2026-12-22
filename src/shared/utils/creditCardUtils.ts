@@ -44,6 +44,7 @@ export {
   cardDueMonthOffset,
   resolveCardDueDate,
   resolveStatementCutoffDate,
+  resolveCardStatementDay,
   getPayableCycleMonth,
   getCardDueMonth,
   isValidPurchaseDate,

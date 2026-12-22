@@ -507,8 +507,7 @@ export default function InstallmentPlanForm({
       // งวดที่ dueMonth (รอบบิล) <= เดือนนี้ ทุกบัตร — ตรงกับตารางรายจ่ายที่วางตามรอบบิล (CM-1, OQ-CM-5) เหมือน LoanForm
       const rows = findTickableInstallments(
         schedule,
-        currentMonthKey,
-        0
+        currentMonthKey
       );
       if (rows.length > 0) {
         setBackdate({
