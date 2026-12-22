@@ -114,9 +114,10 @@ afterEach(() => { jest.useRealTimers(); });
 
 describe('home page revolving actions use event.cycleMonth (AC-15)', () => {
   const NOV_VIEW = {
-    // cash basis (DP-1): rows are keyed by DUE month and tagged with the cycle they came from
-    '2026-11': { [SP_KEY]: revolvingRow('Shopee', '2026-11-10', 10, '2026-10') },
-    '2026-12': { [SP_KEY]: revolvingRow('Shopee', '2026-12-10', 10, '2026-11') }
+    // cycle-month placement (spec-credit-card-cycle-month-placement CM-1/CM-6): rows are keyed by their CYCLE month;
+    // the Nov view pulls the Oct cycle (due 10 Nov) from monthsMap[2026-10]
+    '2026-10': { [SP_KEY]: revolvingRow('Shopee', '2026-11-10', 10, '2026-10') },
+    '2026-11': { [SP_KEY]: revolvingRow('Shopee', '2026-12-10', 10, '2026-11') }
   };
 
   it('calendar (view 2026-11): full / undo on the Shopee 2026-10 event write cycle 2026-10; no quick minimum (OQ-PP-4)', async () => {
@@ -124,7 +125,7 @@ describe('home page revolving actions use event.cycleMonth (AC-15)', () => {
     load(NOV_VIEW);
     render(<DashboardPage />);
     const row = await screen.findByTestId(`cal-2026-10_${SP_KEY}`);
-    // the Nov cycle (due 10 Dec, listed under 2026-12) is not in the Nov calendar
+    // the Nov cycle (due 10 Dec, listed under 2026-11) is not in the Nov calendar
     expect(screen.queryByTestId(`cal-2026-11_${SP_KEY}`)).not.toBeInTheDocument();
 
     fireEvent.click(within(row).getByText('cal-full'));

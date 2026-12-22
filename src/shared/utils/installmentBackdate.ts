@@ -15,8 +15,9 @@ export interface SequentialPaidResult {
 
 /**
  * Rows already due (current month and earlier) that the user may confirm as paid when creating a plan; future rows excluded.
- * `row.dueMonth` is the billing-cycle month; cards whose due day falls in the next month (getCardDueMonthOffset = 1)
- * are paid one month later, so the cash month is addMonths(dueMonth, dueMonthOffset).
+ * `row.dueMonth` is the billing-cycle month, which is also the expense-table month for every card (CM-1), so
+ * production callers (InstallmentPlanForm, LoanForm) pass dueMonthOffset = 0 (OQ-CM-5). The optional offset shifts the
+ * comparison month to addMonths(dueMonth, dueMonthOffset) for date-keyed callers; no production caller uses it today.
  */
 export function findTickableInstallments(
   schedule: ReadonlyArray<{ no: number; dueMonth: string; payment: number }>,

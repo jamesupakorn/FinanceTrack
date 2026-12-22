@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildRevolvingRowKey, getCardDueMonth, isValidCashbackAmount } from '../creditCardUtils';
+import { buildRevolvingRowKey, isValidCashbackAmount } from '../creditCardUtils';
 import type { buildRevolvingCycles } from '../creditCardUtils';
 import { creditCardAPI, expenseAPI } from './apiUtils';
 import { formatCurrency, parseAndFormat } from './numberUtils';
@@ -125,17 +125,13 @@ export function useRevolvingCycle({
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
 
-  const statementDay = card?.statementDay;
-  const dueDay = card?.dueDay;
-
-  // แถวยอดรวมบัตร (ccr_) อยู่ในตารางเดือน getCardDueMonth(card, month) (DP-1 placement) —
-  // ตารางเดือน M เก็บรอบ getPayableCycleMonth(card, M); ที่นี่แค่หา key เดือน ไม่คำนวณเงิน
+  // แถวยอดรวมบัตร (ccr_) ของรอบบิล month อยู่ในตารางเดือน month เอง (CM-1: เดือนตาราง = รอบบิล ทุกบัตร)
+  // ที่นี่แค่อ่านแถว ไม่คำนวณเงิน
   const readCardTotal = useCallback(async (): Promise<CardTotal> => {
-    const tableMonth = getCardDueMonth({ statementDay, dueDay }, month);
-    const expense = await expenseAPI.getByMonth(tableMonth);
+    const expense = await expenseAPI.getByMonth(month);
     const row = cardId ? expense?.[buildRevolvingRowKey(cardId)] : null;
     return { actual: Number(row?.actual) || 0, installmentTotal: Number(row?.breakdown?.installmentTotal) || 0 };
-  }, [cardId, month, statementDay, dueDay]);
+  }, [cardId, month]);
 
   const applyChain = useCallback((response: RevolvingResponse, { preserveDraft = false }: { preserveDraft?: boolean } = {}) => {
     const nextCycles = Array.isArray(response?.cycles) ? response.cycles : [];

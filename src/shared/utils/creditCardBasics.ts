@@ -260,7 +260,7 @@ export function cardDueMonthOffset(card: CardDueFields): 0 | 1 {
 /**
  * ฟังก์ชันเดียวที่แปลงบัตร + รอบบิล (YYYY-MM) เป็นวันครบกำหนดจริง (XM-5)
  * = dueDay ในเดือน addMonths(cycleMonth, offset) — EOM/clamp ผ่าน resolveDueDayForMonth (XM-4)
- * รอบบิลยังเป็นตัวจัดกลุ่มรายเดือนเหมือนเดิม (XM-1) เปลี่ยนเฉพาะวันที่ที่รอบบิลชี้ไป
+ * รอบบิลเป็นตัวจัดกลุ่มรายเดือน (XM-1 — กลับมาใช้อีกครั้งตาม CM-1) เปลี่ยนเฉพาะวันที่ที่รอบบิลชี้ไป
  * ค่าที่ได้ derive ตอนอ่านเสมอ ห้ามเก็บลงฐานข้อมูล (XM-8)
  * @returns 'YYYY-MM-DD' หรือ null เมื่อ cycleMonth ไม่ถูกต้อง
  */
@@ -284,7 +284,8 @@ export function resolveStatementCutoffDate(statementDay: DayLike, monthKey: stri
 
 /**
  * รอบบิลที่ครบกำหนดชำระในเดือนปฏิทิน calendarMonth = addMonths(calendarMonth, -offset) (XM-6)
- * ใช้กับจุดแจ้งเตือนที่อิงวันที่ปฏิทิน (LINE card notify) — ยอดเงิน/สรุปยังอิงรอบบิลเหมือนเดิม
+ * ใช้กับจุดที่อิงวันที่ปฏิทินเท่านั้น (LINE card notify, summariseCard.payableRevolving*) — ไม่ใช่กติกาจัดวาง
+ * แถวในตารางรายจ่าย: ตารางเดือน M แสดงรอบบิล M ของทุกบัตร (CM-1)
  * @returns 'YYYY-MM' — calendarMonth ไม่ถูกต้อง → คืนค่าเดิม
  */
 export function getPayableCycleMonth(
@@ -297,9 +298,9 @@ export function getPayableCycleMonth(
 }
 
 /**
- * เดือนตาราง (เดือนที่ชำระจริง) ของรอบบิล cycleMonth = addMonths(cycleMonth, offset) (DP-1)
+ * เดือนปฏิทินที่ครบกำหนดชำระของรอบบิล cycleMonth = addMonths(cycleMonth, offset)
  * เป็นฟังก์ชันผกผันของ getPayableCycleMonth และเท่ากับ resolveCardDueDate(card, cycleMonth).slice(0, 7)
- * ใช้จัดวางแถวบัตร ccr_ ในตารางรายจ่ายรายเดือน — derive ตอนอ่านเสมอ ไม่เก็บลงฐานข้อมูล (DP-3)
+ * helper วันที่ล้วน — ไม่ใช่กติกาจัดวางแถวอีกต่อไป (CM-1: ตารางเดือน M แสดงรอบบิล M) · derive เสมอ ไม่เก็บ (DP-3)
  * @returns 'YYYY-MM' — cycleMonth ไม่ถูกต้อง → คืนค่าเดิม (เหมือน getPayableCycleMonth)
  */
 export function getCardDueMonth(

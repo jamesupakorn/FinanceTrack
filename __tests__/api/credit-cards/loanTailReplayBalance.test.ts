@@ -7,7 +7,7 @@ import path from 'path';
 import { createMocks } from 'node-mocks-http';
 import type { RequestMethod } from 'node-mocks-http';
 import type { NextApiHandler } from 'next';
-import { buildInstallmentRowKey, buildRevolvingRowKey, getPayableCycleMonth } from '../../../src/shared/utils/creditCardBasics';
+import { buildInstallmentRowKey, buildRevolvingRowKey } from '../../../src/shared/utils/creditCardBasics';
 import {
   getLoanReplayBalanceBefore,
   getLoanUnpaidTailDrift,
@@ -400,14 +400,9 @@ describe('AC-P1-13 store hook', () => {
 describe('AC-P1-17 (R-11) loan cards are never paid through the card-total ccr_ path', () => {
   const MONTH = '2027-03';
   const loanKey = buildRevolvingRowKey(P1_LOAN_ID);
-  const tableMonthFor = (dueMonth: string) => {
-    // the table month whose payable cycle is `dueMonth` for this card
-    for (let offset = 0; offset < 3; offset += 1) {
-      const month = `2027-${String(3 + offset).padStart(2, '0')}`;
-      if (getPayableCycleMonth(P1_LOAN_CARD, month) === dueMonth) return month;
-    }
-    throw new Error('no table month');
-  };
+  // the table month that shows cycle `dueMonth`: the cycle month itself for every card
+  // (spec-credit-card-cycle-month-placement CM-1/CM-5; loan cards were offset 0 under DP-1 too)
+  const tableMonthFor = (dueMonth: string) => dueMonth;
 
   test('POST Save All with a stale paid:false echo leaves the loan plan byte-identical and saves the other rows', async () => {
     const plan = payRows(freshLoanPlan(120000, 12, 6), 3);
@@ -429,7 +424,8 @@ describe('AC-P1-17 (R-11) loan cards are never paid through the card-total ccr_ 
     expect(readDoc().plans).toEqual(before);
     const expense = JSON.parse(fs.readFileSync(path.join(dir, 'monthly_expense.json'), 'utf8'));
     expect(JSON.stringify(expense)).toContain('ข้าว');
-    if (getPayableCycleMonth(CREDIT_CARD, tableMonth) === MONTH) {
+    // CM-5: the credit card's ccr_ in table `tableMonth` targets cycle `tableMonth`
+    if (tableMonth === MONTH) {
       expect(readDoc().cycles[0].paymentAction).toBe('full');
     }
   });
@@ -457,10 +453,8 @@ describe('AC-P1-17 (R-11) loan cards are never paid through the card-total ccr_ 
   test('a credit card ccr_ toggle still pays the card total', async () => {
     const cycle = { id: 'rc_000000000001', cardId: CREDIT_CARD.id, month: MONTH, newSpend: 500, paymentAction: null, createdAt: 'n', updatedAt: 'n' };
     seed([], [CREDIT_CARD], [cycle]);
-    let tableMonth = MONTH;
-    for (const candidate of ['2027-03', '2027-04', '2027-05']) {
-      if (getPayableCycleMonth(CREDIT_CARD, candidate) === MONTH) tableMonth = candidate;
-    }
+    // CM-5: table month = target cycle month for every card (CREDIT_CARD is EOM/5, offset 1; DP-1 used 2027-04 here)
+    const tableMonth = MONTH;
     const res = await call(expenseHandler, 'PATCH', { body: { month: tableMonth, key: buildRevolvingRowKey(CREDIT_CARD.id), paid: true, paymentAction: 'full' } });
     expect(res.status).toBe(200);
     expect(readDoc().cycles[0].paymentAction).toBe('full');

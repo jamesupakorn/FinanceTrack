@@ -10,6 +10,7 @@
 
 import { resolveDueDayForMonth } from '../dateUtils';
 import {
+  addMonths,
   getDaysInMonthKey,
   round2,
   isRevolvingRowKey,
@@ -120,19 +121,29 @@ export function buildMonthEvents({
     windowState = monthKey < monthKeys[0] ? 'pruned' : 'future';
   }
 
-  // แหล่งแถว: เดือน M เท่านั้น (spec-credit-card-due-month-placement DP-7) — server วางแถวบัตรไว้ในเดือนที่ครบกำหนดแล้ว
-  // จึงไม่ดึงเดือน M-1 อีก (ไม่มีทางซ้ำ: แต่ละ (บัตร, รอบบิล) อยู่ใน monthsMap เดือนเดียว)
-  // ทูเพิล [key, row, cycleMonth] — cycleMonth = รอบบิลที่แถวบัตรแสดง (row.cycleMonth) ไม่เช่นนั้น = M
-  const sourceMonths = [monthKey];
-  const eventRows: [string, ExpenseEventRow, string][] = sourceMonths.flatMap(viewMonth => {
-    const rows = (monthsMap[viewMonth] && typeof monthsMap[viewMonth] === 'object') ? monthsMap[viewMonth] : {};
+  // แหล่งแถว: เดือน M + แถวบัตรของเดือน M-1 ที่ครบกำหนดใน M (CM-6 / XM AC-5) — server วางแถวบัตรตามรอบบิล (CM-1)
+  // บัตร offset 1 จึงครบกำหนดในเดือนถัดไป · จาก M-1 รับเฉพาะ ccr_/cci_ ที่มี resolvedDueDate ถูกต้องและอยู่ในเดือน M
+  // (แถวปกติของ M-1 ไม่อ่านเลย และแถวบัตรที่ไม่มี resolvedDueDate ไม่ดึง — ไม่เช่นนั้น fallback dueDay จะวางซ้ำ 2 เดือน)
+  // ทูเพิล [key, row, cycleMonth] — cycleMonth = รอบบิลที่แถวบัตรแสดง (row.cycleMonth) ไม่เช่นนั้น = เดือนต้นทาง
+  // Set กันอ่านเดือนเดียวกันซ้ำเมื่อ monthKey ไม่ถูกต้อง (addMonths คืนค่าเดิม)
+  const sourceMonths = Array.from(new Set([addMonths(monthKey, -1), monthKey]));
+  const eventRows: [string, ExpenseEventRow, string][] = sourceMonths.flatMap(sourceMonth => {
+    const rows = (monthsMap[sourceMonth] && typeof monthsMap[sourceMonth] === 'object') ? monthsMap[sourceMonth] : {};
+    const isPrevMonth = sourceMonth !== monthKey;
     return Object.entries(rows as Record<string, ExpenseEventRow>)
+      .filter(([key, row]) => {
+        if (!isPrevMonth) return true;
+        if (!isRevolvingRowKey(key) && !isInstallmentRowKey(key)) return false;
+        if (!row || typeof row !== 'object' || !isValidPurchaseDate(row.resolvedDueDate)) return false;
+        const match = RESOLVED_DUE_DATE_RE.exec(row.resolvedDueDate);
+        return Boolean(match && match[1] === monthKey);
+      })
       .map(([key, row]): [string, ExpenseEventRow, string] => [
         key,
         row,
         (isRevolvingRowKey(key) || isInstallmentRowKey(key)) && typeof row?.cycleMonth === 'string' && CYCLE_MONTH_RE.test(row.cycleMonth)
           ? row.cycleMonth
-          : viewMonth
+          : sourceMonth
       ]);
   });
   const expandedRows: [string, ExpenseEventRow, string][] = eventRows.flatMap(([key, row, cycleMonth]) => {

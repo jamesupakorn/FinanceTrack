@@ -321,11 +321,13 @@ describe('ExpenseCalendarModal cross-month revolving actions (AC-6)', () => {
   const CYCLE_MONTH = addMonths(SELECTED_MONTH, -1);
   const cardId = 'cc_5e5e5e5e5e5e';
   const loadCrossMonth = (paid: boolean) => {
-    // cash basis (DP-1/DP-7): the server lists the row under its DUE month (the viewed month) and tags it with cycleMonth
+    // cycle-month placement (CM-1/CM-6): the server lists the row under its CYCLE month (M-1, due 10th of the viewed
+    // month) and the calendar view M pulls it from monthsMap[M-1]
     mockedExpenseAPI.getAll.mockResolvedValue({ months: {
-      [SELECTED_MONTH]: {
+      [CYCLE_MONTH]: {
         ccr_5e5e5e5e5e5e: { name: 'ยอดใช้จ่ายบัตร Shopee', actual: 4000, account: '', paid, dueDay: 10, cycleMonth: CYCLE_MONTH, resolvedDueDate: `${SELECTED_MONTH}-10` }
-      }
+      },
+      [SELECTED_MONTH]: {}
     } });
     mockedCreditCardAPI.getCards.mockResolvedValue({ cards: [{ id: cardId, name: 'บัตร Shopee', color: '#ee4d2d', statementDay: 'EOM', dueDay: 10 }] });
     mockedCreditCardAPI.getPlans.mockResolvedValue({ plans: [] });

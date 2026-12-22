@@ -8,8 +8,8 @@
  * - PATCH: ตั้งค่า paid ของแถวเดียว (ADR-028) · แถว ccr_ = ยอดรวมบัตร จ่ายทั้งบัตร (+ paymentAction, cycleMonth)
  * - แถวบัตรเครดิตใน GET: ccr_<cardId> หนึ่งแถวต่อบัตร (งวดผ่อนอยู่ใน breakdown) ไม่มีคีย์ cci_ ระดับบน
  *   (spec-credit-card-spend §4.3 — 4 จุดเรียก safeBuildCreditCardRows ตรง ๆ + 1 จุดใน mergeCreditCardOnlyMonths)
- * - เดือน (`month`) ของ GET/POST และของ PATCH แถว ccr_ = "เดือนตาราง" (เดือนที่ชำระจริง, DP-1)
- *   แถว ccr_ แสดงรอบบิล getPayableCycleMonth(card, month) และมี cycleMonth (derive, ไม่เคยเก็บ)
+ * - เดือน (`month`) ของ GET/POST และของ PATCH แถว ccr_ = "เดือนตาราง" = รอบบิล (CM-1)
+ *   แถว ccr_ แสดงรอบบิล month ของทุกบัตร และมี cycleMonth (= month) + resolvedDueDate (derive, ไม่เคยเก็บ)
  *   ⚠ PATCH แถว cci_ ยังใช้ month = dueMonth ของงวดในตารางผ่อน (รอบบิล) — ห้ามรวมกับ ccr_ (R-3)
  * - จำกัดข้อมูลย้อนหลังสูงสุด 15 เดือน
  * - คำนวณสรุปยอดตามบัญชีและยอดรวมค่าใช้จ่าย
@@ -330,8 +330,8 @@ function planPaidPatch(
 /**
  * PATCH /api/monthly_expense — ตั้งค่า paid ของแถวเดียวแบบ strict (ADR-028)
  * แถว cci_/ccr_ ไปที่ creditCardSync เท่านั้น ไม่เคยถูกเก็บใน monthly_expense
- * ⚠ ccr_: month = เดือนตาราง (หน้าแสดง) → รอบบิลเป้าหมาย getPayableCycleMonth(card, month) · cycleMonth = ตัวกัน
- *   ข้อมูลเก่า ไม่ตรง → 409 cycle_mismatch (DP-4)
+ * ⚠ ccr_: month = เดือนตาราง (หน้าแสดง) = รอบบิลเป้าหมาย (CM-5) · cycleMonth = ตัวกันข้อมูลเก่า
+ *   ไม่ตรง month → 409 cycle_mismatch (DP-4)
  * ⚠ cci_: month ยังเป็น dueMonth ของงวด (รอบบิล) ที่ applyPaidSequentially ส่งมา — ห้ามเปลี่ยนเป็นเดือนตาราง (R-3)
  */
 async function handleExpensePaidPatch(
@@ -391,7 +391,7 @@ async function handleExpensePaidPatch(
       });
     }
     if (result.status === 'cycle_mismatch') {
-      // cycleMonth จาก client ไม่ตรงรอบบิลที่เซิร์ฟเวอร์คำนวณ (ตั้งค่าบัตรเปลี่ยนหลัง GET) — ไม่มีอะไรถูกเขียน (DP-4)
+      // cycleMonth จาก client ไม่ตรง month (แท็บเก่าก่อน deploy / payload ผิด) — ไม่มีอะไรถูกเขียน (DP-4 / CM-5)
       return res.status(409).json({ error: 'cycle_mismatch', message: 'ข้อมูลรอบบิลของบัตรเปลี่ยนแล้ว กรุณาโหลดหน้านี้ใหม่' });
     }
     return res.status(409).json({ error: 'Revolving cycle limit reached' });
