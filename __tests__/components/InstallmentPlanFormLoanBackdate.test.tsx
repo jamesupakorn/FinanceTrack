@@ -92,17 +92,19 @@ function LoanBackdateProgressHarness({
 describe('InstallmentPlanForm — live progress line during a loan backdated save (D4)', () => {
   it('advances the live progress line from 1/N to N/N and the dialog stays open until it settles', async () => {
     const total = 3;
+    // The save is held open by this gate after the final progress report, so the `N/N` render is
+    // deterministically observable (no timing race) before the save settles and the dialog's
+    // `finally` closes it. The test releases the gate explicitly.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
     const stubbedSave = jest.fn(async (_values: PlanSubmitValues, options?: PlanSubmitOptions) => {
       for (let done = 1; done <= total; done++) {
         // Real `setTimeout` (not faked, see `doNotFake` above) so each step yields a separate tick,
         // letting the test observe intermediate renders instead of only the final one.
         await new Promise(resolve => setTimeout(resolve, 5));
         options?.onProgress?.(done, total);
-        // Extra yield after the last step so the `N/N` render flushes and is observable before this
-        // save settles and the dialog's `finally` closes it (otherwise the two updates batch together
-        // and `N/N` is never actually painted — the exact "stuck counter" failure mode this test guards).
-        await new Promise(resolve => setTimeout(resolve, 20));
       }
+      await gate;
     });
 
     render(<LoanBackdateProgressHarness onConfirmSave={stubbedSave} />);
@@ -119,6 +121,9 @@ describe('InstallmentPlanForm — live progress line during a loan backdated sav
 
     expect(await within(dialog).findByText('กำลังบันทึกงวดที่ชำระแล้ว 2/3…')).toBeInTheDocument();
     expect(await within(dialog).findByText('กำลังบันทึกงวดที่ชำระแล้ว 3/3…')).toBeInTheDocument();
+    // Save is still pending on the gate, so the dialog must still be open at N/N.
+    expect(screen.getByRole('dialog', { name: /มีงวดที่ถึงกำหนดแล้ว/ })).toBeInTheDocument();
+    release();
 
     // Once the stubbed save settles, the backdated dialog closes (matches the real `finally` /
     // `setBackdate(null)` path), leaving only the loan setup form behind.
