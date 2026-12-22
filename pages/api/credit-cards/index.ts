@@ -33,6 +33,7 @@ import {
 import { buildCardMonthDueMap } from '../../../src/shared/utils/backend/creditCardSync';
 import { createLoanPlan } from '../../../src/shared/utils/backend/loanPlanFactory';
 import { withAudit } from '../../../lib/auditedMutation';
+import { rethrowIfTransientTransactionError } from '../../../src/shared/utils/backend/mongoTransactionErrors';
 
 function generateCardId() {
   return `cc_${crypto.randomBytes(6).toString('hex')}`;
@@ -229,6 +230,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method === 'POST') return await handlePost(req, res, userId);
     if (req.method === 'DELETE') return await handleDelete(req, res, userId);
   } catch (error) {
+    rethrowIfTransientTransactionError(error); // a credit_cards write conflict retries instead of 500ing (TD-H11)
     console.error('Credit card API error:', error);
     return res.status(500).json({ error: 'ไม่สามารถจัดการข้อมูลบัตรเครดิตได้' });
   }

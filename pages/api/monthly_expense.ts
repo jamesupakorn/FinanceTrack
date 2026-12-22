@@ -147,6 +147,7 @@ async function applyCreditCardPaid(userId: string, expenseData: ExpenseData, mon
   try {
     await applyCreditCardPaidFromExpensePayload(userId, expenseData, month);
   } catch (err) {
+    rethrowIfTransientTransactionError(err); // transient errors are rethrown so withAudit's withTransaction retries the handler
     console.error('Credit card sync: failed to write paid state back to credit card store', err);
   }
   const payload = stripCreditCardKeys(expenseData);

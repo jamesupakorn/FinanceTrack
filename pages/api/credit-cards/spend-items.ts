@@ -33,6 +33,7 @@ import {
   toAmount
 } from '../../../src/shared/utils/creditCardBasics';
 import { withAudit } from '../../../lib/auditedMutation';
+import { rethrowIfTransientTransactionError } from '../../../src/shared/utils/backend/mongoTransactionErrors';
 
 type Failure = { status: number; body: Record<string, unknown> };
 
@@ -312,6 +313,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (req.method === 'PUT') return await handlePut(req, res, userId);
     if (req.method === 'DELETE') return await handleDelete(req, res, userId);
   } catch (error) {
+    rethrowIfTransientTransactionError(error); // a credit_cards write conflict retries instead of 500ing (TD-H11)
     console.error('Credit card spend items API error:', error);
     return res.status(500).json({ error: 'ไม่สามารถจัดการรายการใช้จ่ายบัตรเครดิตได้' });
   }
