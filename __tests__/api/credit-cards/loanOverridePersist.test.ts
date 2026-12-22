@@ -10,12 +10,21 @@ import type { RequestMethod } from 'node-mocks-http';
 import type { NextApiHandler } from 'next';
 import type { Db } from 'mongodb';
 import { MongoMemoryServer } from '../../helpers/mongoReplSet';
-import { buildSchedule, round2 } from '../../../src/shared/utils/creditCardUtils';
+import { buildSchedule, resolvePlanStatus, round2 } from '../../../src/shared/utils/creditCardUtils';
 import {
   applyLoanMonthlyPaymentOverride,
+  getLoanPayoffAmount,
   recordLoanPayment,
-  relevelLoanTail
+  relevelLoanTail,
+  type LoanMathResult
 } from '../../../src/shared/utils/loanPaymentMath';
+import {
+  clearLoanPaymentOverride,
+  correctLoanPaymentWithOverride,
+  editFutureLoanInstallmentWithOverride,
+  setLoanPaymentOverride,
+  withReconciledLoanTail
+} from '../../../src/shared/utils/loanPaymentOverride';
 
 type Mode = 'json' | 'mongo';
 type Row = Record<string, any>;
@@ -72,6 +81,91 @@ function storedPlan({ x = X, field = true, paid = 0 }: { x?: number; field?: boo
     plan = { ...plan, schedule: result.value.schedule, loanPaymentEvents: result.value.loanPaymentEvents };
   }
   return plan;
+}
+
+// --- derived-key strip helpers (AC-DK-n) -----------------------------------------------------------
+
+const DERIVED_KEYS = ['payoffAmount', 'changedPayment'];
+const STALE_DERIVED = { payoffAmount: 123.45, changedPayment: 678.9 };
+
+/** `row` without `keys`; the remaining keys keep their insertion order. */
+function omit(row: Row, keys: readonly string[]): Row {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
+}
+
+/** A stored loan plan without X: level schedule and totals, rows 1..paid paid at their scheduled amount. */
+function levelPlan(paid = 0): Row {
+  const level = buildSchedule(INPUT);
+  let plan: Row = {
+    ...omit(storedPlan({ field: false }), ['monthlyPaymentOverride']),
+    monthlyPayment: level.monthlyPayment,
+    totalInterest: level.totalInterest,
+    totalPayable: level.totalPayable,
+    schedule: level.schedule
+  };
+  for (let no = 1; no <= paid; no += 1) {
+    const result = recordLoanPayment(plan, no, plan.schedule[no - 1].payment, `lpe_${no}`, '2027-01-05T00:00:00.000Z');
+    if (!result.ok) throw new Error(result.reason);
+    plan = { ...plan, schedule: result.value.schedule, loanPaymentEvents: result.value.loanPaymentEvents };
+  }
+  return plan;
+}
+
+/**
+ * Golden expectation: the plan the route stored before this change (`{ ...existing, ...result.value, status,
+ * updatedAt }`, plus the inferred X) minus the derived keys — the same keys, values and key order otherwise.
+ */
+function expectedOldSpreadMinusDerived(seed: Row, value: Row, status: string, now: string, inferred?: number): Row {
+  return omit(
+    { ...seed, ...value, status, updatedAt: now, ...(inferred !== undefined ? { monthlyPaymentOverride: inferred } : {}) },
+    DERIVED_KEYS
+  );
+}
+
+/** Golden expectation for override_set / override_clear: the override branch's explicit key set minus the derived keys. */
+function expectedOverrideMinusDerived(seed: Row, value: Row, status: string, now: string, x?: number): Row {
+  return {
+    ...omit(seed, ['monthlyPaymentOverride', ...DERIVED_KEYS]),
+    schedule: value.schedule,
+    monthlyPayment: value.monthlyPayment,
+    totalInterest: value.totalInterest,
+    totalPayable: value.totalPayable,
+    status,
+    updatedAt: now,
+    ...(x !== undefined ? { monthlyPaymentOverride: x } : {})
+  };
+}
+
+/**
+ * Recomputes the success value the route got, with the exported helper it uses, on the working plan
+ * `withReconciledLoanTail(seed, override)`. Event ids and `recordedAt` come from the stored plan.
+ */
+function routeValue(seed: Row, body: Row, override: number | null, stored: Row): Row {
+  const working = withReconciledLoanTail(seed, override);
+  const seedIds = new Set(((seed.loanPaymentEvents ?? []) as Row[]).map(event => event.id));
+  const added = ((stored.loanPaymentEvents ?? []) as Row[]).filter(event => !seedIds.has(event.id));
+  const now = stored.updatedAt as string;
+  let result: LoanMathResult;
+  if (body.action === 'payment') {
+    const event = added.find(item => item.kind === 'payment');
+    if (!event) throw new Error('no new payment event stored');
+    result = recordLoanPayment(working, body.installmentNo, body.amount, event.id, now);
+  } else if (body.action === 'correction') {
+    const correction = added.find(item => item.kind === 'correction');
+    if (!correction) throw new Error('no new correction event stored');
+    const legacy = added.find(item => item.kind === 'payment' && item.legacyBaseline === true);
+    result = correctLoanPaymentWithOverride(
+      working, body.installmentNo, body.delta, correction.id, now, legacy?.id ?? 'lpe_unused', override
+    );
+  } else if (body.action === 'future_edit') {
+    result = editFutureLoanInstallmentWithOverride(working, body.installmentNo, body.payment, override);
+  } else if (body.action === 'override_set') {
+    result = setLoanPaymentOverride(working, body.payment);
+  } else {
+    result = clearLoanPaymentOverride(working);
+  }
+  if (!result.ok) throw new Error(result.reason);
+  return result.value;
 }
 
 describe.each<Mode>(['json', 'mongo'])('persisted monthlyPaymentOverride — %s mode', (mode) => {
@@ -435,5 +529,108 @@ describe.each<Mode>(['json', 'mongo'])('persisted monthlyPaymentOverride — %s 
     const stored = await readPlan();
     expect(stored).not.toHaveProperty('monthlyPaymentOverride');
     expect(stored.schedule).toEqual(buildSchedule(INPUT).schedule.map(row => ({ ...row })));
+  });
+
+  // --- AC-DK-n: derived payoffAmount / changedPayment are never persisted ------------------------------
+
+  describe('derived keys are not persisted (AC-DK-1..10, 12, 13)', () => {
+    type Golden = { override: number | null; inferred?: number };
+
+    /**
+     * POSTs `body` on a seeded plan and compares the stored plan with the golden expectation. Every key other
+     * than the derived two is compared first (and key order in JSON mode), so a failure on the unmodified route
+     * can only come from the presence of payoffAmount / changedPayment (the absence checks run last).
+     */
+    async function expectGoldenWrite(seedPlan: Row, body: Row, { override, inferred }: Golden) {
+      await seed({ plans: [seedPlan] });
+      await clearAudit();
+      const res = await adjust({ planId: PLAN_ID, ...body });
+      expect(res.status).toBe(200);
+      const stored = await readPlan();
+      const value = routeValue(seedPlan, body, override, stored);
+      const now = stored.updatedAt as string;
+      const status = resolvePlanStatus({ ...seedPlan, schedule: value.schedule });
+      const expected = body.action === 'override_set' || body.action === 'override_clear'
+        ? expectedOverrideMinusDerived(seedPlan, value, status, now,
+          body.action === 'override_set' ? round2(Number(String(body.payment).replace(/,/g, ''))) : undefined)
+        : expectedOldSpreadMinusDerived(seedPlan, value, status, now, inferred);
+
+      expect(omit(stored, DERIVED_KEYS)).toEqual(expected);
+      if (mode === 'json') expect(JSON.stringify(omit(stored, DERIVED_KEYS))).toBe(JSON.stringify(expected));
+      expect(await auditEvents()).toHaveLength(1);
+
+      expect(stored).not.toHaveProperty('payoffAmount');
+      expect(stored).not.toHaveProperty('changedPayment');
+      expect(res.body.plan).not.toHaveProperty('payoffAmount');
+      expect(res.body.plan).not.toHaveProperty('changedPayment');
+      expect(stored).toEqual(expected);
+      if (mode === 'json') expect(JSON.stringify(stored)).toBe(JSON.stringify(expected));
+    }
+
+    it('AC-DK-1: payment, no X', async () => {
+      const plan = levelPlan(2);
+      await expectGoldenWrite(plan, { action: 'payment', installmentNo: 3, amount: round2(plan.schedule[2].payment + 1000) }, { override: null });
+    });
+
+    it('AC-DK-2: payment, stored X (field kept)', async () => {
+      await expectGoldenWrite(storedPlan({ paid: 2 }), { action: 'payment', installmentNo: 3, amount: 12000 }, { override: X });
+      expect((await readPlan()).monthlyPaymentOverride).toBe(X);
+    });
+
+    it('AC-DK-3: payment, inferred legacy X (materialised)', async () => {
+      await expectGoldenWrite(storedPlan({ field: false }), { action: 'payment', installmentNo: 1, amount: X }, { override: X, inferred: X });
+      expect((await readPlan()).monthlyPaymentOverride).toBe(X);
+    });
+
+    it('AC-DK-4: correction, no X', async () => {
+      await expectGoldenWrite(levelPlan(3), { action: 'correction', installmentNo: 3, delta: -200 }, { override: null });
+    });
+
+    it('AC-DK-5: correction, stored X with an unpaid tail', async () => {
+      await expectGoldenWrite(storedPlan({ paid: 3 }), { action: 'correction', installmentNo: 3, delta: -200 }, { override: X });
+    });
+
+    it('AC-DK-6: correction, stored X, completed full-term loan (AC-S3-9 seed)', async () => {
+      const plan: Row = { ...storedPlan({ paid: 12 }), status: 'completed' };
+      expect(plan.schedule).toHaveLength(12);
+      await expectGoldenWrite(plan, { action: 'correction', installmentNo: 12, delta: -500 }, { override: X });
+      expect((await readPlan()).status).toBe('ongoing');
+    });
+
+    it('AC-DK-7: future_edit, no X', async () => {
+      await expectGoldenWrite(levelPlan(2), { action: 'future_edit', installmentNo: 4, payment: 10500 }, { override: null });
+    });
+
+    it('AC-DK-8: future_edit, stored X with a re-applied tail', async () => {
+      await expectGoldenWrite(storedPlan({ x: 11000, paid: 2 }), { action: 'future_edit', installmentNo: 4, payment: 10500 }, { override: 11000 });
+    });
+
+    it('AC-DK-9: future_edit, stored X on the last unpaid row (payment = payoff)', async () => {
+      const plan = storedPlan({ paid: 11 });
+      expect(plan.schedule).toHaveLength(12);
+      await expectGoldenWrite(plan, { action: 'future_edit', installmentNo: 12, payment: getLoanPayoffAmount(plan) }, { override: X });
+    });
+
+    it.each<[string, Row, Row, Golden]>([
+      ['payment', storedPlan({ paid: 2 }), { action: 'payment', installmentNo: 3, amount: 12000 }, { override: X }],
+      ['correction', storedPlan({ paid: 3 }), { action: 'correction', installmentNo: 3, delta: -200 }, { override: X }],
+      ['future_edit', storedPlan({ x: 11000, paid: 2 }), { action: 'future_edit', installmentNo: 4, payment: 10500 }, { override: 11000 }],
+      ['override_set', storedPlan({ paid: 2 }), { action: 'override_set', payment: '8,500' }, { override: X }],
+      ['override_clear', storedPlan({ x: 20000, paid: 2 }), { action: 'override_clear' }, { override: 20000 }]
+    ])('AC-DK-10: %s strips stale payoffAmount / changedPayment already stored on the plan', async (_label, plan, body, golden) => {
+      await expectGoldenWrite({ ...plan, ...STALE_DERIVED }, body, golden);
+    });
+
+    it('AC-DK-12: payment above the payoff is rejected with the fresh payoffAmount and nothing is written', async () => {
+      const plan = { ...storedPlan({ paid: 2 }), ...STALE_DERIVED };
+      await seed({ plans: [plan] });
+      const before = await readDoc();
+      await clearAudit();
+      const res = await adjust({ action: 'payment', planId: PLAN_ID, installmentNo: 3, amount: 999999 });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'amount_exceeds_payoff', payoffAmount: getLoanPayoffAmount(withReconciledLoanTail(plan, X)) });
+      expect(await readDoc()).toEqual(before);
+      expect(await auditEvents()).toEqual([]);
+    });
   });
 });

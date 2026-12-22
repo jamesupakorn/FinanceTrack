@@ -169,11 +169,14 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
     }
 
     const status = resolvePlanStatus({ ...existing, schedule: result.value.schedule });
+    // Both branches write an explicit key set and strip the derived payoffAmount / changedPayment
+    // (derived values are never persisted), including values an older write left on the stored plan.
+    const { payoffAmount: _payoff, changedPayment: _changed, ...carried } = existing;
+    void _payoff;
+    void _changed;
     let nextPlan: CreditPlan;
     if (isOverrideAction(action)) {
-      // New actions write an explicit key set (same as plans.ts applyMonthlyPaymentOverride) — never the
-      // LoanMathSuccess spread below, so no payoffAmount / changedPayment is written by them.
-      const { monthlyPaymentOverride: _previous, ...rest } = existing;
+      const { monthlyPaymentOverride: _previous, ...rest } = carried;
       void _previous;
       nextPlan = {
         ...rest,
@@ -187,10 +190,13 @@ async function handleUpdate(req: NextApiRequest, res: NextApiResponse, userId: s
         ...(action === 'override_set' ? { monthlyPaymentOverride: round2(toAmount(req.body?.payment)) } : {})
       };
     } else {
-      // Pre-existing spread (persists payoffAmount/changedPayment) — kept as is, not extended.
       nextPlan = {
-        ...existing,
-        ...result.value,
+        ...carried,
+        schedule: result.value.schedule,
+        loanPaymentEvents: result.value.loanPaymentEvents,
+        monthlyPayment: result.value.monthlyPayment,
+        totalInterest: result.value.totalInterest,
+        totalPayable: result.value.totalPayable,
         status,
         updatedAt: now
       };
