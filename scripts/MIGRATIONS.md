@@ -74,6 +74,46 @@ guessing from the filename alone.
   or apply) or a build-time race, `3` a conflicting index already exists on `{userId, month}` or
   under the target name with different options. Never drops or merges anything — a duplicate or
   conflicting index stops the run untouched. **Run-state: not run.**
+- **`setupCreditCardsUniqueIndex.ts`** — idempotent setup of the `uniq_credit_cards_userId` unique
+  index on `credit_cards` (`{ userId: 1 }`, partial filter `{ userId: { $type: 'string' } }`,
+  TD-H11). Closes the first-write race where two overlapping saves for a user with no doc yet
+  leave two docs for that user. Dry-run by default; writes only with `--apply`. Exit codes: `0`
+  nothing to do (collection absent, index already present, or a clean dry-run) or index created,
+  `1` unexpected error or an unknown CLI flag, `2` duplicate `userId` groups found (dry-run or
+  apply) or a build-time race, `3` a conflicting index already exists (any other `{ userId: 1 }`
+  index, unique or not, or the target name with different options). Never drops, alters or merges
+  anything. **Run-state: not run.**
+  - **Rollout order:** deploy the code first (creditCardStore relabels a duplicate on this index
+    as transient; the credit-card routes rethrow transient errors so withAudit retries), then run
+    the dry-run, resolve duplicates if any, then `--apply`. Index before code is a visible
+    regression window (a losing first write gets a 500), not data loss. Run in a quiet period:
+    the build briefly locks the collection catalog. Assumes MongoDB >= 4.4 (not verified against
+    production).
+  - **Rollback:** drop the index by hand (`db.credit_cards.dropIndex('uniq_credit_cards_userId')`).
+    No document changes, so no data to restore. The script never drops it.
+  - **If the dry-run exits 2 (duplicates), de-duplicate by hand — never automatically:**
+    1. Keep the dry-run output: per group it prints `userId`, `count`, every `_id`, and per doc
+       `updatedAt` and the sizes of `cards`/`plans`/`cycles`/`spendItems`.
+    2. Back up first (`mongodump --collection credit_cards`, or copy to
+       `credit_cards_backup_<date>`) and confirm the backup restores.
+    3. Stop writes for the affected user(s) (maintenance window or app stopped): shell edits
+       bypass `withAudit`, and a write during the merge can create another duplicate.
+    4. Pick the survivor per group: the doc `findOne({ userId })` returns today (the one the app
+       has been reading and updating), cross-checked with the greatest `updatedAt`, the most
+       content and the app UI.
+    5. Merge by id, not by position: union `cards` by `id`, `plans` by `id`, `cycles` by their
+       key, `spendItems` by `id`. An id present in more than one doc with different values —
+       especially money fields such as `paymentAction`, `paymentAmount` and installment paid
+       ticks — is a human decision: never sum or auto-pick them. Do not store derived revolving
+       values (`interest`, `closingBalance`, … — see the credit-card rule in `CLAUDE.md`).
+    6. `updateOne({ _id: <survivor> }, { $set: { cards, plans, cycles, spendItems, updatedAt } })`,
+       make sure the survivor has no top-level `month` field (BR-CC-002), then `deleteOne` each
+       other `_id` of the group.
+    7. Re-run the dry-run until it exits `0`, then `--apply`.
+    8. Record it here: date, affected users, backup name, who decided each conflict. Shell edits
+       leave no audit-log entry, so this note is the only trace.
+    If a conflict can't be decided, leave the index uncreated: the deployed code is still safe,
+    the only residue is the narrow first-write race.
 
 ## Deciding whether to delete a script later
 
