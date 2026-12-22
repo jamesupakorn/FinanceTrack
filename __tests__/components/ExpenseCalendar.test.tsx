@@ -279,3 +279,28 @@ describe('roving tabindex fallback (tester-added)', () => {
     expect(onNavigateMonth.mock.calls).toEqual([[-1], [1]]);
   });
 });
+
+describe('spacing tokens (dashboard-calendar-spacing)', () => {
+  it('uses 2px mobile gaps on the grid and every row, not 1px', () => {
+    const { container } = renderCalendar([expense({})]);
+    const grid = container.querySelector('[role="grid"]') as HTMLElement;
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[role="row"]'));
+    expect(grid).toHaveClass('max-md:gap-0.5');
+    expect(grid).not.toHaveClass('max-md:gap-px');
+    expect(rows.length).toBeGreaterThan(0);
+    rows.forEach(row => {
+      expect(row).toHaveClass('max-md:gap-0.5');
+      expect(row).not.toHaveClass('max-md:gap-px');
+    });
+  });
+
+  it('legend and footer use token margins instead of 14px', () => {
+    renderCalendar([expense({})]);
+    const legend = screen.getByText(/ครบกำหนดชำระ/).closest('div') as HTMLElement;
+    expect(legend).toHaveClass('mt-space-4');
+    expect(legend).not.toHaveClass('mt-[14px]');
+    const footer = screen.getByText(/^รวมเดือนนี้/).parentElement as HTMLElement;
+    expect(footer).toHaveClass('mt-space-5', 'pt-space-4', 'flex', 'flex-col', 'gap-space-1');
+    expect(footer).not.toHaveClass('mt-[14px]');
+  });
+});

@@ -82,8 +82,8 @@ const CALENDAR_LAYOUT = 'grid grid-cols-1 items-start gap-space-5';
 // สองคอลัมน์ที่ md เฉพาะเมื่อมีคอลัมน์รายละเอียดวัน (showDayDetail) — ปฏิทินฝังในแดชบอร์ดคงคอลัมน์เดียว
 const CALENDAR_LAYOUT_TWO_COL = 'md:grid-cols-[minmax(240px,1fr)_minmax(0,320px)]';
 // grid (role="grid") เป็นแค่ตัวเรียงแถว; แต่ละแถว (role="row") เป็น CSS grid 7 คอลัมน์ของตัวเอง
-const CALENDAR_GRID = 'flex min-w-0 flex-col gap-1 max-md:gap-px';
-const CALENDAR_ROW = 'grid grid-cols-7 min-w-0 gap-1 max-md:gap-px';
+const CALENDAR_GRID = 'flex min-w-0 flex-col gap-1 max-md:gap-0.5';
+const CALENDAR_ROW = 'grid grid-cols-7 min-w-0 gap-1 max-md:gap-0.5';
 const CALENDAR_WEEKDAY = 'py-1.5 text-center text-xs text-tertiary';
 const CALENDAR_CELL = 'flex min-h-[64px] min-w-0 flex-col items-start gap-1 rounded-sm border border-border-subtle bg-surface-2 p-1.5 text-left text-primary max-md:min-h-[52px] max-md:p-1';
 const CALENDAR_CELL_TODAY = 'shadow-[inset_0_0_0_2px_var(--accent)]';
@@ -97,11 +97,11 @@ const CALENDAR_CHIP_BASE = 'max-w-full overflow-hidden text-ellipsis whitespace-
 // มีคอลัมน์รายละเอียดวัน: chip แสดงตั้งแต่ md (768px) · ปฏิทินฝังในแดชบอร์ด (ไม่มีคอลัมน์รายละเอียด) ซ่อน chip ทุกขนาดเหมือนเดิม
 const CALENDAR_CHIP_WITH_DETAIL = `${CALENDAR_CHIP_BASE} max-md:hidden`;
 const CALENDAR_CHIP_NO_DETAIL = `${CALENDAR_CHIP_BASE} hidden`;
-const CALENDAR_LEGEND = 'mt-[14px] flex flex-wrap gap-space-3 text-[0.78rem] text-secondary';
+const CALENDAR_LEGEND = 'mt-space-4 flex flex-wrap gap-x-space-4 gap-y-space-2 text-[0.78rem] text-secondary';
 const LEGEND_ITEM = 'inline-flex items-center gap-1.5';
 const DAY_DETAIL = 'flex flex-col gap-2.5 self-stretch overflow-y-auto';
 const DAY_DETAIL_TITLE = 'm-0 text-[0.95rem] font-bold text-primary';
-const CALENDAR_FOOTER = 'mt-[14px] border-t border-border-default pt-space-3 text-sm text-secondary';
+const CALENDAR_FOOTER = 'mt-space-5 flex flex-col gap-space-1 border-t border-border-default pt-space-4 text-sm text-secondary';
 const CALENDAR_FOOTER_TOTAL = 'text-[1.05rem] font-bold text-primary';
 const OUT_OF_WINDOW_NOTICE = 'mb-space-4 flex items-start gap-2.5 rounded-md border border-border-default bg-surface-2 px-[14px] py-space-3';
 const REVOLVING_EVENT_ACTIONS = 'flex gap-space-2 max-md:flex-col';
