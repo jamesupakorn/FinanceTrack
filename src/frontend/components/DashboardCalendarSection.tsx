@@ -114,7 +114,7 @@ export default function DashboardCalendarSection({
         )}
 
         {!loading && !error && calendarData && (
-          <div className="overflow-x-auto pt-space-4 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-accent [&_button:focus-visible]:outline-offset-2">
+          <div className="overflow-x-auto pt-space-4 max-md:px-space-3 md:-mx-space-1 md:px-space-1 [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-accent [&_button:focus-visible]:outline-offset-2">
             <ExpenseCalendar
               monthKey={monthKey}
               onNavigateMonth={onNavigateMonth}
