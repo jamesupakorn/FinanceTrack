@@ -144,15 +144,18 @@ const SCHEDULED_PAYMENT_PRE: number = PRE.schedule[K - 1].payment;
 const SCHEDULED_PAYMENT_POST_REVISION: number = REVISED.schedule[K - 1].payment;
 
 /**
- * Applies the exact merge `handleUpdate` (loan-adjustments.ts) does after a successful `recordLoanPayment`:
- * `{ ...existing, ...result.value, status: resolvePlanStatus(...), updatedAt }`. Reusing the real math function
- * (rather than hand-computing schedule/loanPaymentEvents/monthlyPayment/totalInterest/totalPayable/payoffAmount)
+ * Applies the merge `handleUpdate` (loan-adjustments.ts) does after a successful `recordLoanPayment`:
+ * `{ ...existing, ...result.value, status: resolvePlanStatus(...), updatedAt }` minus the derived
+ * `payoffAmount` / `changedPayment`, which the route never persists. Reusing the real math function
+ * (rather than hand-computing schedule/loanPaymentEvents/monthlyPayment/totalInterest/totalPayable)
  * keeps the fixture honest without duplicating its arithmetic.
  */
 function applyRecordedPayment(plan: Row, amount: number, eventId: string, recordedAt: string): Row {
   const result = recordLoanPayment(plan, K, amount, eventId, recordedAt);
   if (!result.ok) throw new Error(`fixture cannot record payment: ${result.reason}`);
-  const merged = { ...plan, ...result.value, updatedAt: recordedAt };
+  const { payoffAmount: _payoff, changedPayment: _changed, ...merged } = { ...plan, ...result.value, updatedAt: recordedAt };
+  void _payoff;
+  void _changed;
   return { ...merged, status: resolvePlanStatus({ ...plan, schedule: result.value.schedule }) };
 }
 

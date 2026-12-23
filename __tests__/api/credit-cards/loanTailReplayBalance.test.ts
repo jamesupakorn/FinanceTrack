@@ -11,9 +11,15 @@ import { buildInstallmentRowKey, buildRevolvingRowKey } from '../../../src/share
 import {
   getLoanReplayBalanceBefore,
   getLoanUnpaidTailDrift,
+  recordLoanPayment,
   type LoanScheduleRow
 } from '../../../src/shared/utils/loanPaymentMath';
-import { reviseLoanRateWithOverride, withReconciledLoanTail } from '../../../src/shared/utils/loanPaymentOverride';
+import {
+  resolveLoanPaymentOverride,
+  reviseLoanRateWithOverride,
+  withReconciledLoanTail
+} from '../../../src/shared/utils/loanPaymentOverride';
+import { resolvePlanStatus } from '../../../src/shared/utils/creditCardUtils';
 import * as develop from '../../helpers/p1Develop/loanPaymentMath';
 import {
   P1_CASES,
@@ -46,6 +52,11 @@ const CREDIT_CARD = {
 };
 
 const rowsOf = (plan: StoredPlan) => plan.schedule as LoanScheduleRow[];
+
+/** `row` without `keys`; the remaining keys keep their insertion order. */
+function omit(row: Row, keys: readonly string[]): Row {
+  return Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
+}
 
 let dir = '';
 let sessionCookie: typeof import('../../../src/shared/utils/backend/sessionCookie');
@@ -180,7 +191,38 @@ describe('AC-P1-9 route payments on mispriced plans', () => {
     const events = stored.loanPaymentEvents as Row[];
     const expected = develop.recordLoanPayment(plan, 4, amount, events[3].id, events[3].recordedAt);
     if (!expected.ok) throw new Error(expected.reason);
-    expect(stored).toEqual({ ...plan, ...expected.value, status: 'ongoing', updatedAt: events[3].recordedAt });
+    expect(stored).toEqual(omit({ ...plan, ...expected.value, status: 'ongoing', updatedAt: events[3].recordedAt }, ['payoffAmount', 'changedPayment']));
+  });
+
+  test('AC-DK-11 drift > 0: carried keys come from the stored plan, money keys from the working plan; derived keys stripped', async () => {
+    const legacy = legacyMispricedPlan(P1_CASES[0]);
+    expect(getLoanUnpaidTailDrift(legacy)).not.toBe(0);
+    expect(legacy).toHaveProperty('payoffAmount');
+    expect(legacy).toHaveProperty('changedPayment');
+    expect(resolveLoanPaymentOverride(legacy, P1_LOAN_CARD.cardType)).toBeNull();
+    const working = withReconciledLoanTail(legacy, null);
+    expect(working.schedule).not.toEqual(legacy.schedule);
+    seed([legacy]);
+    const f = firstUnpaidNo(working);
+    const amount = rowsOf(working)[f - 1].payment;
+
+    const res = await adjust({ action: 'payment', installmentNo: f, amount });
+    expect(res.status).toBe(200);
+    const stored = readPlan();
+    const event = (stored.loanPaymentEvents as Row[])[(stored.loanPaymentEvents as Row[]).length - 1];
+    expect(event.recordedAt).toBe(stored.updatedAt);
+    const value = recordLoanPayment(working, f, amount, event.id, event.recordedAt);
+    if (!value.ok) throw new Error(value.reason);
+    const status = resolvePlanStatus({ ...legacy, schedule: value.value.schedule });
+    const expected = omit(
+      { ...legacy, ...value.value, status, updatedAt: stored.updatedAt },
+      ['payoffAmount', 'changedPayment']
+    );
+    expect(omit(stored, ['payoffAmount', 'changedPayment'])).toEqual(expected);
+    expect(JSON.stringify(omit(stored, ['payoffAmount', 'changedPayment']))).toBe(JSON.stringify(expected));
+    expect(stored).not.toHaveProperty('payoffAmount');
+    expect(stored).not.toHaveProperty('changedPayment');
+    expect(JSON.stringify(stored)).toBe(JSON.stringify(expected));
   });
 });
 
