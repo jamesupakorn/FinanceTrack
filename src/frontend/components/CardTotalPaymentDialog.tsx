@@ -47,7 +47,7 @@ export default function CardTotalPaymentDialog({ row, paid, busy, basisSource, o
   const basis = basisState.status === 'ready' ? basisState.basis : null;
   const fieldMode = action === 'minimum' || action === 'partial' ? action : null;
   const draft = useRevolvingPaymentDraft(basis, fieldMode);
-  // row 13 (spec §I5): mounted = open (parent conditionally mounts it, ExpenseTable.tsx:1081-1087),
+  // row 13 (spec §I5): mounted = open (parent conditionally mounts it, ExpenseTable's cardPayment conditional render),
   // onBack = onCancel (same path the Escape handler below already uses), blocked = busy (same guard)
   useBackToClose(true, onCancel, { blocked: busy });
 

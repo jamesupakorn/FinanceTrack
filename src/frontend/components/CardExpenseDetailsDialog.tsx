@@ -36,7 +36,7 @@ export default function CardExpenseDetailsDialog({
 }: CardExpenseDetailsDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  // row 12 (spec §I5): mounted = open (parent conditionally mounts/unmounts it, ExpenseTable.tsx:1069-1080),
+  // row 12 (spec §I5): mounted = open (parent conditionally mounts/unmounts it, ExpenseTable's selectedCardDetails conditional render),
   // onBack = the same onClose Escape already uses (handleKeyDown below)
   const back = useBackToClose(true, onClose);
   const managementHref = `/credits?card=${encodeURIComponent(cardId)}`;
