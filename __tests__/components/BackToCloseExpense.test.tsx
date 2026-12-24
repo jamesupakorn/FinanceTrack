@@ -79,7 +79,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-/** Mirrors ExpenseTable.tsx:1069-1080's conditional mount/unmount — this dialog has no `open` prop. */
+/** Mirrors ExpenseTable's conditional mount/unmount of CardExpenseDetailsDialog — this dialog has no `open` prop. */
 function CardExpenseDetailsHarness({ onCloseSpy }: { onCloseSpy: () => void }) {
   const [show, setShow] = useState(true);
   const openerRef = useRef<HTMLButtonElement>(null);

@@ -15,7 +15,9 @@ import {
   DEFAULT_EXPENSE_ITEMS
 } from '../../shared/utils/frontend/numberUtils';
 import { getAccountBreakdown } from '../../shared/utils/commonUtils';
-import { formatDueDayText, getValidResolvedDueDate, formatRowDueText, type DueRowLike } from '../../shared/utils/frontend/expenseDueText';
+import { formatDueDayText, getValidResolvedDueDate, formatRowDueText, rowDueDate, describeDueTiming, DAY_IN_MS, DUE_SOON_THRESHOLD_DAYS, type DueRowLike } from '../../shared/utils/frontend/expenseDueText';
+import { DEFAULT_EXPENSE_KEY_ORDER, DEFAULT_EXPENSE_LABEL_MAP, expenseFieldsOf, getPreviousMonthKey, getRowCycleMonth, cardRowTypeLabel, type ExpenseRow, type ExpenseValues } from '../../shared/utils/frontend/expenseTableRows';
+import { FOCUS_RING, INPUT, SELECT, REMOVE_BTN, CARD, draftRuleStyle, DraftChip, DUE_BADGE_TONE, DueBadge } from './ExpenseTableParts';
 import { formatExpenseForSave, calculateExpenseTotal } from '../../shared/utils/expenseUtils';
 import {
   END_OF_MONTH_DUE_DAY,
@@ -52,13 +54,6 @@ import LoanInstallmentActionDialog, {
 } from './LoanInstallmentActionDialog';
 import type { CardTotalExpenseRow } from '../../shared/utils/backend/creditCardSync';
 import { randomInt } from '../../shared/utils/randomId';
-
-type ExpenseRow = ExpenseItem & { [field: string]: unknown; dueDate?: unknown; breakdown?: CardTotalExpenseRow['breakdown']; cardType?: unknown };
-
-/** ป้ายประเภทของแถวบัตร — cardType มาจากแถว ccr_ ของ server (แสดงผลเท่านั้น); ไม่มีค่า = บัตรเครดิต */
-const cardRowTypeLabel = (row: ExpenseRow): string => CARD_TYPE_LABELS[isCardType(row.cardType) ? row.cardType : 'credit_card'].label;
-type ExpenseValues = Record<string, ExpenseRow>;
-type DueStatus = 'overdue' | 'dueToday' | 'dueSoon' | 'future' | 'done' | 'none';
 
 interface ExpenseTableProps {
   selectedMonth: MonthKey | null | undefined;
@@ -98,14 +93,6 @@ interface PreviousMonthUnpaid {
   monthKey: string;
 }
 
-interface DueTiming {
-  status: DueStatus;
-  badge: string;
-  helper: string;
-  date: Date | null;
-  diffDays: number | null;
-}
-
 interface DueUpcomingItem {
   key: string;
   name: string;
@@ -133,102 +120,6 @@ interface SelectedCardDetails {
   month: MonthKey;
 }
 
-const DEFAULT_EXPENSE_KEY_ORDER = DEFAULT_EXPENSE_ITEMS.map(item => item.key);
-const DEFAULT_EXPENSE_LABEL_MAP = DEFAULT_EXPENSE_ITEMS.reduce<Record<string, string>>((acc, item) => {
-  acc[item.key] = item.label;
-  return acc;
-}, {});
-
-const DAY_IN_MS = 24 * 60 * 60 * 1000;
-const DUE_SOON_THRESHOLD_DAYS = 5;
-
-const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2';
-const INPUT = `h-11 w-full rounded-sm border border-border-interactive bg-surface-2 px-space-3 text-base text-primary outline-none ${FOCUS_RING}`;
-const SELECT = `h-11 w-full rounded-sm border border-border-interactive bg-surface-2 px-space-3 text-sm text-primary outline-none ${FOCUS_RING}`;
-const REMOVE_BTN = `flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border-interactive bg-surface-2 text-neg ${FOCUS_RING}`;
-const CARD = 'rounded-md border border-border-default bg-surface-1 p-space-4 shadow-elev-1';
-
-// Draft ink (UX_SPEC §5.2, D6) — see IncomeTable.tsx for the full rationale comment. Derived
-// cci_/ccr_/slr_ rows are never passed to isDraftRow (E9) — they're read-only, not user edits.
-const draftRuleStyle = { borderLeftStyle: 'dashed' as const, borderLeftWidth: '2px', borderLeftColor: 'var(--warn)' };
-const DRAFT_CHIP = 'mt-space-2 inline-flex w-fit items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-space-2 py-[2px] text-xs font-medium text-primary';
-function DraftChip() {
-  return (
-    <span className={DRAFT_CHIP}>
-      <Icons.PencilSimple size={12} color="var(--warn)" />
-      ยังไม่ได้บันทึก
-    </span>
-  );
-}
-// paid is excluded (ADR-028); name/actual/account/dueDay are the editable signature for an
-// ordinary user row.
-const expenseFieldsOf = (row: ExpenseRow): Record<string, unknown> => (
-  { name: row.name ?? '', actual: row.actual ?? '', account: row.account ?? '', dueDay: row.dueDay ?? '' }
-);
-
-const DUE_BADGE_TONE: Record<DueStatus, string> = {
-  overdue: 'border-neg/40 bg-neg/10 text-neg',
-  dueToday: 'border-warn/40 bg-warn/10 text-warn',
-  dueSoon: 'border-info/40 bg-info/10 text-info',
-  future: 'border-pos/35 bg-pos/10 text-pos',
-  done: 'border-pos/40 bg-pos/10 text-pos',
-  none: 'border-dashed border-border-default text-secondary'
-};
-
-const getPreviousMonthKey = (monthKey: string | null | undefined): string | null => {
-  if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return null;
-  const [yearStr, monthStr] = monthKey.split('-');
-  const year = Number(yearStr);
-  const month = Number(monthStr);
-  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return null;
-  if (month === 1) return `${year - 1}-12`;
-  return `${year}-${String(month - 1).padStart(2, '0')}`;
-};
-
-/**
- * รอบบิลที่แถวบัตร (ccr_) แสดง ('YYYY-MM') จาก GET monthly_expense — ไม่ถูกต้อง/ไม่มี => null
- * spec-credit-card-due-month-placement DP-4: label derive อย่างเดียว ไม่ใช่ข้อมูลเงิน
- */
-const getRowCycleMonth = (row: { [field: string]: unknown } | null | undefined): MonthKey | null => {
-  const value = row?.cycleMonth;
-  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value as MonthKey : null;
-};
-
-/**
- * วันครบกำหนดจริงของแถว — แถวบัตรใช้ resolvedDueDate (อาจอยู่เดือนถัดไป)
- * แถวปกติ/payload เก่าใช้ dueDay ของเดือนที่เลือกเหมือนเดิม · derive อ่านอย่างเดียว ไม่เก็บ
- */
-const rowDueDate = (row: DueRowLike, monthKey: MonthKey | null | undefined): Date | null => {
-  const resolved = getValidResolvedDueDate(row.resolvedDueDate);
-  if (resolved) {
-    const [year, month, day] = resolved.split('-').map(Number);
-    return new Date(year, month - 1, day);
-  }
-  return getDueDateFromDay(row.dueDay, monthKey as MonthKey);
-};
-
-const describeDueTiming = (
-  row: DueRowLike,
-  paid: boolean,
-  monthKey: MonthKey | null | undefined,
-  amount: number
-): DueTiming => {
-  const parsedDate = rowDueDate(row, monthKey);
-  const dueDayText = formatDueDayText(row.dueDay);
-  if (paid) return { status: 'done', badge: 'ชำระแล้ว', helper: dueDayText ? `ครบกำหนดทุก${dueDayText}` : '', date: parsedDate, diffDays: null };
-  if (!(amount > 0)) return { status: 'none', badge: 'ยังไม่กรอกยอด', helper: dueDayText ? `ครบกำหนดทุก${dueDayText}` : '', date: parsedDate, diffDays: null };
-  if (!parsedDate) return { status: 'none', badge: 'ยังไม่กำหนด', helper: '', date: null, diffDays: null };
-  const today = getStartOfToday();
-  const diffDays = Math.ceil((parsedDate.getTime() - today.getTime()) / DAY_IN_MS);
-  if (diffDays < 0) return { status: 'overdue', badge: `เกินกำหนด ${Math.abs(diffDays)} วัน`, helper: dueDayText ? `ทุก${dueDayText}` : '', date: parsedDate, diffDays };
-  if (diffDays === 0) return { status: 'dueToday', badge: 'ครบกำหนดวันนี้', helper: '', date: parsedDate, diffDays };
-  if (diffDays <= DUE_SOON_THRESHOLD_DAYS) return { status: 'dueSoon', badge: `อีก ${diffDays} วัน`, helper: dueDayText ? `ทุก${dueDayText}` : '', date: parsedDate, diffDays };
-  return { status: 'future', badge: dueDayText ? `ทุก${dueDayText}` : 'ครบกำหนด', helper: 'ครบกำหนด', date: parsedDate, diffDays };
-};
-
-function DueBadge({ status, children }: { status: DueStatus; children: ReactNode }) {
-  return <span className={`inline-flex items-center whitespace-nowrap rounded-full border px-space-2 py-[2px] text-xs font-medium ${DUE_BADGE_TONE[status] || DUE_BADGE_TONE.none}`}>{children}</span>;
-}
 
 export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, markDirty, focusKey = null, focusMonth = null, onFocusHandled }: ExpenseTableProps) {
   const [editExpense, setEditExpense] = useState<ExpenseValues>({});
