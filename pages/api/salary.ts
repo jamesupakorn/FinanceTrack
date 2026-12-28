@@ -21,6 +21,7 @@ import {
 	extractLegacyOvertimeRows,
 	stripLegacyOvertimeKeys
 } from '../../src/shared/utils/overtimeUtils';
+import { rethrowIfTransientTransactionError } from '../../src/shared/utils/backend/mongoTransactionErrors';
 import { withAudit } from '../../lib/auditedMutation';
 
 const COLLECTION_NAME = 'salary';
@@ -299,6 +300,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 			return res.status(405).json({ error: 'Method not allowed' });
 		}
 	} catch (error) {
+		rethrowIfTransientTransactionError(error); // a race retries via withAudit's withTransaction (D-SLW-16)
 		console.error('Salary API Error:', error);
 		return res.status(500).json({ error: 'เกิดข้อผิดพลาดในระบบ', details: error instanceof Error ? error.message : String(error) });
 	}

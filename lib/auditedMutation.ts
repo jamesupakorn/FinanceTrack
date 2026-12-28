@@ -99,7 +99,15 @@ async function runMongo(
         retentionMonths: new Map(),
         sessionUserId
       };
-      await mongoAuditStore.run(ctx, async () => { await handler(req, res); });
+      await mongoAuditStore.run(ctx, async () => {
+        try {
+          await handler(req, res);
+        } catch (error) {
+          throw ctx.transientError ?? error;
+        }
+      });
+      // The handler may have caught a transient error and responded; only a retry can still commit.
+      if (ctx.transientError) throw ctx.transientError;
       const sent = capture.get();
       if (!sent || sent.status >= 400) throw new AbortMutation();
       const events = finalizeEvents(await diffMongo(ctx), source, sessionUserId);

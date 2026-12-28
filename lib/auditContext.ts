@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import type { ClientSession, Collection, Document } from 'mongodb';
+import { isTransientTransactionError } from '../src/shared/utils/backend/mongoTransactionErrors';
 
 export interface MongoAuditContext {
   session: ClientSession;
@@ -11,6 +12,8 @@ export interface MongoAuditContext {
   retention: boolean;
   retentionMonths: Map<string, Set<string>>;
   sessionUserId: string | null;
+  /** First transient transaction error seen in this attempt; runMongo rethrows it so the driver retries. */
+  transientError?: unknown;
 }
 
 export const mongoAuditStore = new AsyncLocalStorage<MongoAuditContext>();
@@ -24,6 +27,9 @@ const WRITES = new Set([
   'insertOne', 'insertMany', 'deleteOne', 'deleteMany', 'bulkWrite', 'updateOne', 'updateMany',
   'replaceOne', 'findOneAndUpdate', 'findOneAndDelete', 'findOneAndReplace'
 ]);
+
+// Cursor-returning reads: the query only runs, and can only fail, once the cursor is consumed.
+const CURSOR_READS = new Set(['find', 'aggregate']);
 
 export const SCOPE_ALL = '*';
 
@@ -43,6 +49,22 @@ export async function snapshotScope(ctx: MongoAuditContext, col: Collection<Docu
   const filter = scope === SCOPE_ALL ? {} : { userId: scope };
   const docs = await col.find(filter, { session: ctx.session }).toArray();
   byCollection.set(scope, new Map(docs.map(d => [String(d._id), d])));
+}
+
+/**
+ * Remember a transient transaction error on the context and rethrow the same object. The transaction can no
+ * longer commit, so runMongo must retry it even if the route's own catch turns the error into a response.
+ */
+function recordTransient(ctx: MongoAuditContext, error: unknown): never {
+  if (isTransientTransactionError(error)) ctx.transientError ??= error;
+  throw error;
+}
+
+/** Record failures of cursor.toArray(). Builder calls (sort/limit/project) return this same instance. */
+function recordCursorErrors(ctx: MongoAuditContext, cursor: { toArray: () => Promise<unknown[]> }) {
+  const toArray = cursor.toArray.bind(cursor);
+  cursor.toArray = () => toArray().catch(error => recordTransient(ctx, error));
+  return cursor;
 }
 
 /** Route a collection through the active Mongo audit transaction (no-op outside one). */
@@ -66,8 +88,12 @@ export function wrapCollection<T extends Document>(col: Collection<T>, name: str
         const result = (target as unknown as Record<string, (...a: unknown[]) => unknown>)[prop](...withSession);
         return result;
       };
-      if (!WRITES.has(prop)) return (...args: unknown[]) => call(args);
-      return async (...args: unknown[]) => {
+      if (CURSOR_READS.has(prop)) {
+        return (...args: unknown[]) => recordCursorErrors(ctx, call(args) as { toArray: () => Promise<unknown[]> });
+      }
+      const recorded = (operation: Promise<unknown>) => operation.catch(error => recordTransient(ctx, error));
+      if (!WRITES.has(prop)) return (...args: unknown[]) => recorded(call(args) as Promise<unknown>);
+      const write = async (args: unknown[]) => {
         const filter = args[0];
         for (const scope of userScopeOf(ctx, name, filter)) await snapshotScope(ctx, plain, name, scope);
         if (ctx.retention && prop === 'deleteMany' && filter && typeof filter === 'object') {
@@ -78,6 +104,7 @@ export function wrapCollection<T extends Document>(col: Collection<T>, name: str
         }
         return call(args);
       };
+      return (...args: unknown[]) => recorded(write(args));
     }
   });
 }
