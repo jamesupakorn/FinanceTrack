@@ -18,6 +18,7 @@ import { getAccountBreakdown } from '../../shared/utils/commonUtils';
 import { formatDueDayText, getValidResolvedDueDate, formatRowDueText, rowDueDate, describeDueTiming, DAY_IN_MS, DUE_SOON_THRESHOLD_DAYS, type DueRowLike } from '../../shared/utils/frontend/expenseDueText';
 import { DEFAULT_EXPENSE_KEY_ORDER, DEFAULT_EXPENSE_LABEL_MAP, expenseFieldsOf, getPreviousMonthKey, getRowCycleMonth, cardRowTypeLabel, type ExpenseRow, type ExpenseValues } from '../../shared/utils/frontend/expenseTableRows';
 import { FOCUS_RING, INPUT, SELECT, REMOVE_BTN, CARD, draftRuleStyle, DraftChip, DUE_BADGE_TONE, DueBadge } from './ExpenseTableParts';
+import { getCardCycleMonthsKey, sortExpenseKeys, buildAccountOptions, getDaysInSelectedMonth, computeDueInsights, getMonthDiffValue, getMonthDiffPercent, getMonthDiffStatus, formatMonthDiffLabel, formatMonthDiffPercent, computeTotalUnpaid, computePrevMonthUnpaid, buildRowContextMap, type DueInsights, type PreviousMonthUnpaid } from '../../shared/utils/frontend/expenseTableSummary';
 import { formatExpenseForSave, calculateExpenseTotal } from '../../shared/utils/expenseUtils';
 import {
   END_OF_MONTH_DUE_DAY,
@@ -85,33 +86,6 @@ interface LoanRowActionState {
   action: LoanInstallmentAction;
   plan: { id: string; itemName: string };
   installment: LoanInstallmentActionRow;
-}
-
-interface PreviousMonthUnpaid {
-  total: number;
-  count: number;
-  monthKey: string;
-}
-
-interface DueUpcomingItem {
-  key: string;
-  name: string;
-  date: Date;
-  diffDays: number;
-  dueDay: unknown;
-  resolvedDueDay: number | null;
-  /** resolvedDueDate ของแถวบัตรเมื่ออยู่คนละเดือนกับ selectedMonth — ไม่เช่นนั้น null */
-  crossMonthDueDate: string | null;
-}
-
-interface DueInsights {
-  upcomingCount: number;
-  urgentCount: number;
-  overdueCount: number;
-  overdueTotal: number;
-  pendingTotal: number;
-  nextDueLabel: string;
-  nextDueName: string;
 }
 
 interface SelectedCardDetails {
@@ -273,18 +247,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
 
   // รอบบิลที่แถวบัตร (ccr_) ของตารางนี้แสดง — ตั้งแต่ CM-1 แถวสดเท่ากับ selectedMonth เสมอ (M-1 เหลือไว้รับแถวค้าง
   // จากแท็บเก่า) · เป็น string คงที่เพื่อไม่ให้ effect ยิงซ้ำตอนพิมพ์
-  const cardCycleMonthsKey = useMemo(() => {
-    const months = new Set<string>();
-    // offset ∈ {0,1} => รอบบิลที่เป็นไปได้มีแค่ selectedMonth หรือเดือนก่อนหน้า (กันแถวค้างจากเดือนเดิมตอนสลับเดือน)
-    const allowed = new Set([String(selectedMonth ?? ''), getPreviousMonthKey(selectedMonth) ?? '']);
-    Object.entries(editExpense).forEach(([item, row]) => {
-      if (!isRevolvingRowKey(item)) return;
-      const cycleMonth = getRowCycleMonth(row) ?? String(selectedMonth ?? '');
-      if (allowed.has(cycleMonth)) months.add(cycleMonth);
-    });
-    const list = Array.from(months).filter(Boolean).sort();
-    return list.length > 0 ? list.join(',') : String(selectedMonth ?? '');
-  }, [editExpense, selectedMonth]);
+  const cardCycleMonthsKey = useMemo(() => getCardCycleMonthsKey(editExpense, selectedMonth), [editExpense, selectedMonth]);
 
   useEffect(() => {
     if (!selectedMonth || !currentUser?.id) {
@@ -655,25 +618,9 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
     return () => onRegisterSave(null);
   }, [onRegisterSave, handleSave]);
 
-  const sortedExpenseKeys = useMemo(() => {
-    const keys = Object.keys(editExpense || {});
-    const defaultKeys = DEFAULT_EXPENSE_KEY_ORDER.filter(key => keys.includes(key));
-    const revolvingKeys = keys.filter(key => isRevolvingRowKey(key));
-    const installmentKeys = keys.filter(key => isCreditCardRowKey(key) && !isRevolvingRowKey(key));
-    // S5 C-S5-1: ตัด slr_ ออกจาก customKeys ก่อน ไม่เช่นนั้นจะเรนเดอร์ผ่านแถวที่แก้ไขได้ (ช่องชื่อ/จำนวนเงิน/ปุ่มลบ)
-    // แทน read-only branch — repaymentKeys แทรกหลัง customKeys ก่อนแถวบัตร (UX_SPEC §5.5)
-    const repaymentKeys = keys.filter(key => isSavingsLoanRepaymentRowKey(key));
-    const customKeys = keys.filter(key => !DEFAULT_EXPENSE_KEY_ORDER.includes(key) && !isCreditCardRowKey(key) && !isSavingsLoanRepaymentRowKey(key));
-    return [...defaultKeys, ...customKeys, ...repaymentKeys, ...revolvingKeys, ...installmentKeys];
-  }, [editExpense]);
+  const sortedExpenseKeys = useMemo(() => sortExpenseKeys(editExpense), [editExpense]);
 
-  const accountOptions = useMemo(() => {
-    const accounts = Array.from(new Set(sortedExpenseKeys.map(key => String(editExpense[key]?.account ?? '').trim()).filter(Boolean)));
-    return [
-      { value: '__unassigned', label: 'ไม่ระบุบัญชี' },
-      ...accounts.map(account => ({ value: account, label: account }))
-    ];
-  }, [editExpense, sortedExpenseKeys]);
+  const accountOptions = useMemo(() => buildAccountOptions(editExpense, sortedExpenseKeys), [editExpense, sortedExpenseKeys]);
   const orders = useMemo(() => [
     { value: 'name-asc', label: 'ชื่อ: ก–ฮ / A–Z' },
     { value: 'name-desc', label: 'ชื่อ: ฮ–ก / Z–A' },
@@ -779,107 +726,28 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
     ? 'บัตร & สินเชื่อ (ซิงก์อัตโนมัติ)'
     : 'บัตรเครดิต (ซิงก์อัตโนมัติ)';
 
-  const daysInSelectedMonth = useMemo(() => {
-    if (!selectedMonth || !/^\d{4}-\d{2}$/.test(selectedMonth)) {
-      const now = new Date();
-      return getDaysInMonth(now.getFullYear(), now.getMonth());
-    }
-    const [yearStr, monthStr] = selectedMonth.split('-');
-    const year = Number(yearStr);
-    const monthIndex = Number(monthStr) - 1;
-    if (!Number.isFinite(year) || !Number.isFinite(monthIndex) || monthIndex < 0 || monthIndex > 11) {
-      const now = new Date();
-      return getDaysInMonth(now.getFullYear(), now.getMonth());
-    }
-    return getDaysInMonth(year, monthIndex);
-  }, [selectedMonth]);
+  const daysInSelectedMonth = useMemo(() => getDaysInSelectedMonth(selectedMonth), [selectedMonth]);
 
   const dueDayOptions = useMemo(() => Array.from({ length: daysInSelectedMonth }, (_, index) => String(index + 1)), [daysInSelectedMonth]);
 
-  const dueInsights = useMemo<DueInsights>(() => {
-    const today = getStartOfToday();
-    const upcoming: DueUpcomingItem[] = [];
-    let overdueTotal = 0;
-    let pendingTotal = 0;
-    sortedExpenseKeys.forEach(item => {
-      const row = editExpense[item];
-      if (!row) return;
-      const paid = row.paid === true || row.paid === 'true';
-      if (paid) return;
-      const amount = parseToNumber(row.actual);
-      if (!(amount > 0)) return;
-      const parsedDate = rowDueDate(row, selectedMonth);
-      if (!parsedDate) {
-        pendingTotal += amount;
-        return;
-      }
-      const resolvedDueDay = resolveDueDayForMonth(row.dueDay, daysInSelectedMonth);
-      const diffDays = Math.ceil((parsedDate.getTime() - today.getTime()) / DAY_IN_MS);
-      if (diffDays < 0) overdueTotal += amount;
-      else pendingTotal += amount;
-      const resolvedIso = getValidResolvedDueDate((row as DueRowLike).resolvedDueDate);
-      const crossMonthDueDate = resolvedIso && resolvedIso.slice(0, 7) !== selectedMonth ? resolvedIso : null;
-      upcoming.push({ key: item, name: row.name || DEFAULT_EXPENSE_LABEL_MAP[item] || 'รายการ', date: parsedDate, diffDays, dueDay: row.dueDay, resolvedDueDay, crossMonthDueDate });
-    });
-    upcoming.sort((a, b) => a.date.getTime() - b.date.getTime());
-    const urgentCount = upcoming.filter(item => item.diffDays >= 0 && item.diffDays <= DUE_SOON_THRESHOLD_DAYS).length;
-    const overdueCount = upcoming.filter(item => item.diffDays < 0).length;
-    const nextDue = upcoming[0];
-    return {
-      upcomingCount: upcoming.length,
-      urgentCount,
-      overdueCount,
-      overdueTotal,
-      pendingTotal,
-      // แถวบัตรข้ามเดือน => วันที่เต็ม (เช่น "10 พ.ย. 2569") เหมือนช่องครบกำหนด · แถวอื่นเหมือนเดิม
-      nextDueLabel: nextDue
-        ? (nextDue.crossMonthDueDate ? formatIsoDateTH(nextDue.crossMonthDueDate) : nextDue.dueDay
-          ? (isEndOfMonthDueDay(nextDue.dueDay) ? 'ทุกวันสิ้นเดือน' : `ทุกวันที่ ${nextDue.resolvedDueDay || nextDue.dueDay}`)
-          : formatDueDateLabel(nextDue.date, { day: 'numeric', month: 'short' }))
-        : 'ยังไม่กำหนด',
-      nextDueName: nextDue ? nextDue.name : 'ไม่มีรายการ'
-    };
-  }, [daysInSelectedMonth, editExpense, selectedMonth, sortedExpenseKeys]);
+  const dueInsights = useMemo<DueInsights>(() => computeDueInsights({ sortedKeys: sortedExpenseKeys, values: editExpense, selectedMonth, daysInSelectedMonth, today: getStartOfToday() }), [daysInSelectedMonth, editExpense, selectedMonth, sortedExpenseKeys]);
 
   const hasExpenseRows = sortedExpenseKeys.length > 0;
   const totalActualValue = useMemo(() => calculateExpenseTotal(editExpense, 'actual', parseToNumber), [editExpense]);
-  const monthDiffValue = useMemo(() => typeof previousMonthTotal !== 'number' ? null : totalActualValue - previousMonthTotal, [totalActualValue, previousMonthTotal]);
-  const monthDiffPercent = useMemo(() => {
-    if (typeof previousMonthTotal !== 'number') return null;
-    if (previousMonthTotal === 0) return totalActualValue === 0 ? 0 : 100;
-    return ((totalActualValue - previousMonthTotal) / previousMonthTotal) * 100;
-  }, [totalActualValue, previousMonthTotal]);
-  const monthDiffStatus = useMemo(() => {
-    if (monthDiffValue === null) return 'neutral';
-    if (monthDiffValue > 0) return 'negative';
-    if (monthDiffValue < 0) return 'positive';
-    return 'neutral';
-  }, [monthDiffValue]);
+  const monthDiffValue = useMemo(() => getMonthDiffValue(totalActualValue, previousMonthTotal), [totalActualValue, previousMonthTotal]);
+  const monthDiffPercent = useMemo(() => getMonthDiffPercent(totalActualValue, previousMonthTotal), [totalActualValue, previousMonthTotal]);
+  const monthDiffStatus = useMemo(() => getMonthDiffStatus(monthDiffValue), [monthDiffValue]);
   const monthDiffChipTone = monthDiffStatus === 'positive' ? 'border-pos/40 bg-pos/10 text-pos' : monthDiffStatus === 'negative' ? 'border-neg/40 bg-neg/10 text-neg' : 'border-border-default bg-surface-2 text-secondary';
-  const monthDiffLabel = monthDiffValue === null ? 'ยังไม่มีข้อมูลเดือนก่อน' : monthDiffValue === 0 ? 'เท่ากับเดือนก่อน' : `${monthDiffValue > 0 ? 'เพิ่มขึ้น' : 'ลดลง'} ${formatCurrency(Math.abs(monthDiffValue))}`;
-  const monthDiffPercentText = monthDiffPercent === null ? 'เปรียบเทียบไม่ได้' : `${monthDiffPercent > 0 ? '+' : ''}${monthDiffPercent.toFixed(1)}%`;
-  const totalUnpaidValue = useMemo(() => sortedExpenseKeys.reduce((sum, key) => {
-    const row = editExpense[key] || {};
-    const paid = row.paid === true || row.paid === 'true';
-    if (paid) return sum;
-    return sum + parseToNumber(row.actual);
-  }, 0), [editExpense, sortedExpenseKeys]);
+  const monthDiffLabel = formatMonthDiffLabel(monthDiffValue);
+  const monthDiffPercentText = formatMonthDiffPercent(monthDiffPercent);
+  const totalUnpaidValue = useMemo(() => computeTotalUnpaid(sortedExpenseKeys, editExpense), [editExpense, sortedExpenseKeys]);
   const accountBreakdown = useMemo(() => getAccountBreakdown(editExpense, bankAccounts, { parseAmount: parseToNumber }), [editExpense, bankAccounts]);
   const prevAccountBreakdown = useMemo(() => getAccountBreakdown(prevExpenseValues, bankAccounts, { parseAmount: parseToNumber }), [prevExpenseValues, bankAccounts]);
   const prevMonthKey = useMemo(() => getPreviousMonthKey(selectedMonth) as MonthKey | null, [selectedMonth]);
-  // DD-6: ยอดค้างเดือนก่อน derive จาก breakdown เดียวกับตาราง (กฎ paid/บัญชีมีที่เดียว)
-  const prevMonthUnpaid = useMemo<PreviousMonthUnpaid | null>(() => {
-    if (!prevMonthKey) return null;
-    const unpaidItems = Object.values(prevAccountBreakdown).flatMap(bucket => bucket.items).filter(item => item.amount > 0);
-    const unpaidTotal = unpaidItems.reduce((sum, item) => sum + item.amount, 0);
-    return unpaidTotal > 0 ? { total: unpaidTotal, count: unpaidItems.length, monthKey: prevMonthKey } : null;
-  }, [prevAccountBreakdown, prevMonthKey]);
+  const prevMonthUnpaid = useMemo<PreviousMonthUnpaid | null>(() => computePrevMonthUnpaid(prevAccountBreakdown, prevMonthKey), [prevAccountBreakdown, prevMonthKey]);
   const upcomingSummaryText = dueInsights.upcomingCount > 0 ? `${dueInsights.upcomingCount} รายการยังไม่จ่าย` : 'ยังไม่มีรายการค้างชำระ';
   // บริบทแถวคำนวณจากทุกแถว (ไม่ใช่เฉพาะที่ผ่าน filter) ลำดับ "รายการที่ N" จึงไม่เปลี่ยนตาม filter/เรียงลำดับ
-  const rowContextByKey = useMemo(() => {
-    const contexts = buildRowContexts(sortedExpenseKeys.map(key => editExpense[key]?.name ?? DEFAULT_EXPENSE_LABEL_MAP[key] ?? 'รายการใหม่'));
-    return new Map(sortedExpenseKeys.map((key, index) => [key, contexts[index]]));
-  }, [editExpense, sortedExpenseKeys]);
+  const rowContextByKey = useMemo(() => buildRowContextMap(sortedExpenseKeys, editExpense), [editExpense, sortedExpenseKeys]);
   const fieldLabel = (purpose: string, key: string) => financialFieldLabel(purpose, rowContextByKey.get(key) ?? 'รายการค่าใช้จ่าย');
 
   return (
