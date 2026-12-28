@@ -15,7 +15,7 @@ import {
   DEFAULT_EXPENSE_ITEMS
 } from '../../shared/utils/frontend/numberUtils';
 import { getAccountBreakdown } from '../../shared/utils/commonUtils';
-import { formatDueDayText, getValidResolvedDueDate, formatRowDueText, rowDueDate, describeDueTiming, DAY_IN_MS, DUE_SOON_THRESHOLD_DAYS, type DueRowLike } from '../../shared/utils/frontend/expenseDueText';
+import { formatDueDayText, getValidResolvedDueDate, formatRowDueText, rowDueDate, DAY_IN_MS, DUE_SOON_THRESHOLD_DAYS, type DueRowLike } from '../../shared/utils/frontend/expenseDueText';
 import { DEFAULT_EXPENSE_KEY_ORDER, DEFAULT_EXPENSE_LABEL_MAP, expenseFieldsOf, getPreviousMonthKey, getRowCycleMonth, cardRowTypeLabel, type ExpenseRow, type ExpenseValues } from '../../shared/utils/frontend/expenseTableRows';
 import { FOCUS_RING, INPUT, SELECT, REMOVE_BTN, CARD, draftRuleStyle, DraftChip, DUE_BADGE_TONE, DueBadge } from './ExpenseTableParts';
 import { getCardCycleMonthsKey, sortExpenseKeys, buildAccountOptions, getDaysInSelectedMonth, computeDueInsights, getMonthDiffValue, getMonthDiffPercent, getMonthDiffStatus, formatMonthDiffLabel, formatMonthDiffPercent, computeTotalUnpaid, computePrevMonthUnpaid, buildRowContextMap, type DueInsights, type PreviousMonthUnpaid } from '../../shared/utils/frontend/expenseTableSummary';
@@ -33,6 +33,7 @@ import {
 import { isCreditCardRowKey, isRevolvingRowKey, buildRevolvingRowKey, parseRevolvingRowKey, formatIsoDateTH, isValidPurchaseDate, isCardType, isLoanCardType, CARD_TYPE_LABELS } from '../../shared/utils/creditCardUtils';
 import { readRevolvingPaymentFailure, type RevolvingPaymentSubmitOutcome } from '../../shared/utils/frontend/revolvingPaymentErrors';
 import { isSavingsLoanRepaymentRowKey } from '../../shared/utils/savingsLedger';
+import { deriveRowView, type InstallmentMetadata } from '../../shared/utils/frontend/expenseRowView';
 import { toBankAccountNames } from '../../shared/utils/bankAccountShape';
 import { compareListValues, matchesListQuery } from '../../shared/utils/frontend/listView';
 import { useListProjection } from '../../shared/utils/frontend/useListProjection';
@@ -67,19 +68,6 @@ interface ExpenseTableProps {
   focusMonth?: string | null;
   /** เรียกครั้งเดียวหลัง intake effect ประมวลผล focusKey เสร็จ (สำเร็จหรือ no-op) ให้ผู้เรียก consume token */
   onFocusHandled?: () => void;
-}
-
-interface InstallmentMetadata {
-  key: string;
-  planId?: string;
-  cardId: string;
-  cardName: string;
-  cardColor?: string;
-  cardType?: unknown;
-  itemName?: string;
-  no?: number;
-  dueMonth?: string;
-  payment?: number | string;
 }
 
 interface LoanRowActionState {
@@ -817,14 +805,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
               <tbody>
                 {expenseProjection.items.map(item => {
                   const row = editExpense[item] || {};
-                  const paid = row.paid === true || row.paid === 'true';
-                  const displayName = row.name ?? DEFAULT_EXPENSE_LABEL_MAP[item] ?? 'รายการใหม่';
-                  const selectedAccount = typeof row.account === 'string' && row.account.trim().length > 0 ? row.account : bankAccounts[0] || 'ไม่ระบุบัญชี';
-                  const dueInfo = describeDueTiming(row, paid, selectedMonth, parseToNumber(row.actual));
-                  const isCreditCardRow = isCreditCardRowKey(item);
-                  const isRepaymentRow = isSavingsLoanRepaymentRowKey(item);
-                  const meta = installmentMeta[item];
-                  const isLoanRow = isLoanCardType(meta?.cardType);
+                  const { paid, displayName, selectedAccount, dueInfo, isCreditCardRow, isRepaymentRow, meta, isLoanRow } = deriveRowView(item, row, { bankAccounts, selectedMonth, installmentMeta });
                   if (isCreditCardRow) {
                     return <Fragment key={item}>
                       {item === firstCreditCardKey && <tr><td className="border-t border-dashed border-border-default p-space-3 text-xs font-medium text-tertiary" colSpan={5}>{cardGroupLabel}</td></tr>}
@@ -871,14 +852,7 @@ export default function ExpenseTable({ selectedMonth, onRegisterSave, onSaved, m
           <div className="flex flex-col gap-space-3 md:hidden">
             {expenseProjection.items.map(item => {
               const row = editExpense[item] || {};
-              const paid = row.paid === true || row.paid === 'true';
-              const displayName = row.name ?? DEFAULT_EXPENSE_LABEL_MAP[item] ?? 'รายการใหม่';
-              const selectedAccount = typeof row.account === 'string' && row.account.trim().length > 0 ? row.account : bankAccounts[0] || 'ไม่ระบุบัญชี';
-              const dueInfo = describeDueTiming(row, paid, selectedMonth, parseToNumber(row.actual));
-              const isCreditCardRow = isCreditCardRowKey(item);
-              const isRepaymentRow = isSavingsLoanRepaymentRowKey(item);
-              const meta = installmentMeta[item];
-              const isLoanRow = isLoanCardType(meta?.cardType);
+              const { paid, displayName, selectedAccount, dueInfo, isCreditCardRow, isRepaymentRow, meta, isLoanRow } = deriveRowView(item, row, { bankAccounts, selectedMonth, installmentMeta });
               if (isCreditCardRow) {
                 return <Fragment key={item}>{item === firstCreditCardKey && <p className="mt-space-2 text-xs font-medium text-tertiary">{cardGroupLabel}</p>}<div className={`min-h-14 rounded-md border border-info/30 bg-surface-2 p-space-4 [scroll-margin-top:calc(var(--topbar-safe-top,90px)+8px)] ${paid ? 'opacity-70' : ''}`} data-expense-key={item}>
                   <div className="flex items-center justify-between gap-space-2"><span className="flex items-center gap-space-2 font-medium text-secondary" title={displayName}><Icons.Lock size={16} />{displayName}</span><span className="inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-info/35 bg-info/10 px-space-2 py-[2px] text-xs font-medium text-info">{cardRowTypeLabel(row)}</span></div>
