@@ -22,14 +22,32 @@ function matches(doc: Doc, filter: Doc): boolean {
   });
 }
 
+// One counter shared by all 4 fake collections: they stand for operations on a single ClientSession.
+const sessionOps = { inFlight: 0, maxInFlight: 0, deletes: 0 };
+
+async function runSessionOp<T>(op: () => T): Promise<T> {
+  sessionOps.inFlight += 1;
+  sessionOps.maxInFlight = Math.max(sessionOps.maxInFlight, sessionOps.inFlight);
+  await new Promise(resolve => setImmediate(resolve));
+  sessionOps.inFlight -= 1;
+  return op();
+}
+
 function fakeCollection(name: string) {
   return {
     find(filter: Doc) {
-      return { toArray: async () => (mongoStore[name] || []).filter(doc => matches(doc, filter)).map(doc => ({ ...doc })) };
+      return {
+        toArray: () => runSessionOp(() => (
+          (mongoStore[name] || []).filter(doc => matches(doc, filter)).map(doc => ({ ...doc }))
+        )),
+      };
     },
-    async deleteMany(filter: Doc) {
-      mongoStore[name] = (mongoStore[name] || []).filter(doc => !matches(doc, filter));
-      return {};
+    deleteMany(filter: Doc) {
+      return runSessionOp(() => {
+        sessionOps.deletes += 1;
+        mongoStore[name] = (mongoStore[name] || []).filter(doc => !matches(doc, filter));
+        return {};
+      });
     },
   };
 }
@@ -143,6 +161,7 @@ async function runBoth(fx: Fixture, now: Date = NOW) {
 beforeEach(() => {
   Object.keys(mongoStore).forEach(key => delete mongoStore[key]);
   Object.keys(jsonStore).forEach(key => delete jsonStore[key]);
+  Object.assign(sessionOps, { inFlight: 0, maxInFlight: 0, deletes: 0 });
 });
 
 const FIFTEEN_REAL = monthRange('2025-09', '2026-11'); // 15 months, oldest 2025-09
@@ -250,6 +269,15 @@ describe('enforceSharedMonthWindow* far-future guard', () => {
     const r = await runBoth(realAll(monthRange('2025-01', '2026-10')));
     expect(r.mongoAllowed).toEqual([...monthRange('2025-08', '2026-10')].reverse());
     expect(r.jsonKept).toEqual(r.mongoKept);
+  });
+});
+
+describe('enforceSharedMonthWindowMongo session use', () => {
+  it('runs its database operations one at a time across all 4 collections', async () => {
+    seed(realAll(monthRange('2025-01', '2026-10')));
+    await enforceSharedMonthWindowMongo(USER, { now: NOW });
+    expect(sessionOps.deletes).toBe(4);
+    expect(sessionOps.maxInFlight).toBe(1);
   });
 });
 

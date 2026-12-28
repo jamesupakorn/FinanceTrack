@@ -176,48 +176,47 @@ export async function enforceSharedMonthWindowMongo(
     MONGO_COLLECTIONS.map(name => getMongoCollection(name))
   );
 
+  // ⚠ ทำทีละ collection เท่านั้น ห้าม Promise.all: ทุกคำสั่งใช้ ClientSession เดียวกันของ withAudit
+  // และ driver ใช้ session เดิมซ้ำตอน retry — คำสั่งขนานที่ค้างอยู่จะหลุดไปอยู่ใน transaction ของรอบถัดไป
+  // โดย audit ไม่เห็น และ withRetention สลับ flag บน context เดียวกัน จึงซ้อนกันไม่ได้
+
   // รวม key เดือนจากทั้ง 4 collection (เฉพาะของ userId นี้) เป็น union เดียว
   const monthSet = new Set<string>();
-  await Promise.all(
-    collections.map(async (collection) => {
-      const docs = await collection
-        .find({ userId, month: { $exists: true } }, { projection: { month: 1 } })
-        .toArray();
-      docs.forEach((doc: Record<string, unknown>) => {
-        if (doc && typeof doc.month === 'string' && doc.month.length > 0) {
-          monthSet.add(doc.month);
-        }
-      });
-    })
-  );
+  for (const collection of collections) {
+    const docs = await collection
+      .find({ userId, month: { $exists: true } }, { projection: { month: 1 } })
+      .toArray();
+    docs.forEach((doc: Record<string, unknown>) => {
+      if (doc && typeof doc.month === 'string' && doc.month.length > 0) {
+        monthSet.add(doc.month);
+      }
+    });
+  }
   if (typeof extraMonth === 'string' && extraMonth.length > 0) {
     monthSet.add(extraMonth);
   }
   const additionalMonths = Array.from(monthSet);
 
   // อ่านเอกสารเต็มเฉพาะเดือน > next (bounded) เพื่อตัดสินว่าว่างหรือไม่
-  const docsByCollection = await Promise.all(
-    collections.map(async (collection) => {
-      const map = new Map<string, unknown[]>();
-      const docs = await collection.find({ userId, month: { $gt: next } }).toArray();
-      docs.forEach((doc: Record<string, unknown>) => {
-        if (!doc || typeof doc.month !== 'string') return;
-        map.set(doc.month, [...(map.get(doc.month) || []), doc]);
-      });
-      return map;
-    })
-  );
+  const docsByCollection: Array<Map<string, unknown[]>> = [];
+  for (const collection of collections) {
+    const map = new Map<string, unknown[]>();
+    const docs = await collection.find({ userId, month: { $gt: next } }).toArray();
+    docs.forEach((doc: Record<string, unknown>) => {
+      if (!doc || typeof doc.month !== 'string') return;
+      map.set(doc.month, [...(map.get(doc.month) || []), doc]);
+    });
+    docsByCollection.push(map);
+  }
   const skipped = computeSkippedMonths(additionalMonths, next, docsByCollection);
 
   // เรียก enforceMonthLimit เดิม (ไม่แก้ไข) ทีละ collection ด้วย additionalMonths และ limit ชุดเดียวกัน
-  await Promise.all(
-    collections.map(collection =>
-      enforceMonthLimit(collection, SHARED_WINDOW_LIMIT + skipped.length, {
-        filter: { userId },
-        additionalMonths,
-      })
-    )
-  );
+  for (const collection of collections) {
+    await enforceMonthLimit(collection, SHARED_WINDOW_LIMIT + skipped.length, {
+      filter: { userId },
+      additionalMonths,
+    });
+  }
 
   return { allowedMonths: computeAllowedMonths(additionalMonths, skipped.length) };
 }
